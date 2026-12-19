@@ -56,6 +56,10 @@ namespace UBEComp::Logic {
         return id.find("khajiit") != std::string::npos || id.find("argonian") != std::string::npos;
     }
 
+    bool IsSoftbodyExcludedRaceChain(std::span<const std::string_view> ancestry) {
+        return std::ranges::any_of(ancestry, IsSoftbodyExcludedRaceId);
+    }
+
     std::string NormalizeMeshPath(std::string_view path) { return StripMeshes(Lower(path)); }
 
     std::string StripPgDups(std::string_view normalized) {
