@@ -168,13 +168,17 @@ namespace {
     // Missing FutaPatch OSD data is reported as deferred; all other references fail closed.
     int SoftbodyCheck(const Args& a) {
         if (a.roots.empty() || !a.positional.empty()) return Usage();
+        const auto lower = [](std::string value) {
+            std::ranges::transform(value, value.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            return value;
+        };
         std::vector<std::filesystem::path> projects;
         for (const auto& root : a.roots) {
             const auto dir = root / "SliderSets";
             if (!std::filesystem::is_directory(dir)) continue;
             for (const auto& entry : std::filesystem::directory_iterator(dir)) {
-                if (!entry.is_regular_file() || Lower(entry.path().extension().string()) != ".osp") continue;
-                const auto name = Lower(entry.path().filename().string());
+                if (!entry.is_regular_file() || lower(entry.path().extension().string()) != ".osp") continue;
+                const auto name = lower(entry.path().filename().string());
                 if (name.find("ube-necoco") == std::string::npos && name.find("ube necoco") == std::string::npos) continue;
                 if (std::ranges::find(projects, entry.path()) == projects.end()) projects.push_back(entry.path());
             }
