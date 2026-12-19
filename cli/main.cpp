@@ -2,6 +2,7 @@
 #include "ubeconv.h"
 
 #include <cmath>
+#include <cctype>
 #include <cstdio>
 #include <algorithm>
 #include <chrono>
