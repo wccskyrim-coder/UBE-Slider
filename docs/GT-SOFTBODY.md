@@ -44,7 +44,9 @@ All three OSPs set `GenWeights=true`, `PreventMorphFile=false`, and `KeepZappedS
 
 The UBE OSP declares `Convert Reference - Feet`, `Convert Reference - Hands`, and `Convert Reference - Head`, as well as the target `Softbody` and auxiliary shapes `body_VaginaOut`, `body_brs`, `body_butt`, and `body_rigid`. Unlike the CBBE and BHUNP references, it does not declare a single shape named `Conversion Reference`; treat it as a separate profile with explicit source/target shape mapping.
 
-**The uploaded archive is missing a required OSD:** 620 OSP data entries point to `ShapeData/GT_Softbody (UBE-Necoco)/GT_Softbody (UBE-Necoco).osd`. These include the target `Softbody` shape's 238 morph entries and the auxiliary body-shape morphs. The archive contains only the 74-entry local `Softbody Convert Reference (UBE-Necoco).osd` used by the split reference shapes. The target OSD must be supplied from the installed GT Softbody BodySlide data before the UBE target can be loaded and tested.
+**The separately uploaded OSD has now been validated against the OSP:** `GT_Softbody (UBE-Necoco).osd` is a valid version-1 OSD with 621 unique entries. All 620 distinct entries referenced by the OSP exist in it; there are no missing references, parse errors, non-finite offsets, truncated records, or trailing bytes. One extra entry, `SoftbodyHide Thigh for Stocking`, is not referenced by the OSP. Together with the bundled `Softbody Convert Reference (UBE-Necoco).osd` (74 entries), all 694 OSP data references resolve (620 external + 74 bundled). The external file supplies 236 data references for the `Softbody` target shape (the OSP has 238 total references to that shape, including two bundled entries) plus the auxiliary body-shape morphs.
+
+The external OSD contains 1,195,110 sparse vertex offsets. The highest referenced vertex index in any entry is 29,848. The separate target NIF's actual per-shape vertex counts and skinning data still need to be checked by the converter before these references can be used to generate output.
 
 The existing `LoadSliderBody` implementation already honours OSP per-shape `DataFolder` overrides and reads the OSD file named by each slider's `Data` element. It can resolve this project layout once the referenced external OSD is present; the current UBE-specific `LoadAssets` pipeline still needs a separate Softbody profile and shape mapping.
 
@@ -106,7 +108,7 @@ The race-exclusion check must happen before scheduling conversion and again befo
 - [x] Runtime `MorphRace` ancestry exclusion helper added, with cycle protection.
 - [x] Multi-level custom-race ancestry rule covered by unit tests.
 - [x] CBBE, UBE-Necoco and BHUNP reference projects inventoried.
-- [ ] Missing UBE-Necoco target OSD (`GT_Softbody (UBE-Necoco).osd`) supplied and validated.
+- [x] Separate UBE-Necoco target OSD supplied; all 694 OSP references resolve.
 - [ ] Generic target-profile converter implemented.
 - [ ] Naked-body, armor, figure, and prebuild integration implemented.
 - [ ] Windows build, unit tests, and in-game validation completed.
