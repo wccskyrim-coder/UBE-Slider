@@ -67,14 +67,24 @@ std::map<std::string, SparseDiff> ReadOsd(const std::filesystem::path& file) {
     const auto count = Read<std::uint32_t>(in);
     std::map<std::string, SparseDiff> result;
     for (std::uint32_t i = 0; i < count; ++i) {
-        auto& diff = result[ReadName8(in)];
+        auto name = ReadName8(in);
+        if (result.contains(name)) throw std::runtime_error("duplicate OSD entry '" + name + "' in " + PathText(file));
+        SparseDiff diff;
         const auto n = Read<std::uint16_t>(in);
         for (std::uint16_t j = 0; j < n; ++j) {
             const auto index = Read<std::uint16_t>(in);
             const auto x = Read<float>(in), y = Read<float>(in), z = Read<float>(in);
-            diff[index] = Vector3(x, y, z);
+            if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z))
+                throw std::runtime_error("non-finite OSD offset in entry '" + name + "' in " + PathText(file));
+            if (!diff.emplace(index, Vector3(x, y, z)).second)
+                throw std::runtime_error("duplicate OSD vertex index " + std::to_string(index) + " in entry '" + name +
+                                         "' in " + PathText(file));
         }
+        result.emplace(std::move(name), std::move(diff));
     }
+    if (in.peek() != std::char_traits<char>::eof())
+        throw std::runtime_error("trailing bytes after OSD entries: " + PathText(file));
+    if (in.bad()) throw std::runtime_error("read failed: " + PathText(file));
     return result;
 }
 
