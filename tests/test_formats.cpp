@@ -4,6 +4,7 @@
 
 #include <cstdio>
 #include <fstream>
+#include <limits>
 
 using namespace ubeconv;
 
@@ -28,6 +29,58 @@ TEST(Osd_RoundTrip) {
 TEST(Osd_RejectsWrongMagic) {
     const auto file = Temp("ubeconv_bad.osd");
     std::ofstream(file, std::ios::binary) << "NOPE";
+    bool threw = false;
+    try { ReadOsd(file); } catch (const std::exception&) { threw = true; }
+    CHECK(threw);
+}
+
+TEST(Osd_RejectsNonFiniteOffsets) {
+    const auto file = Temp("ubeconv_nonfinite.osd");
+    {
+        std::ofstream out(file, std::ios::binary);
+        const auto write = [&](const auto value) { out.write(reinterpret_cast<const char*>(&value), sizeof(value)); };
+        write(std::uint32_t{0x4F534400});
+        write(std::uint32_t{1});
+        write(std::uint32_t{1});
+        write(std::uint8_t{3});
+        out.write("bad", 3);
+        write(std::uint16_t{1});
+        write(std::uint16_t{0});
+        write(std::numeric_limits<float>::quiet_NaN());
+        write(0.0f);
+        write(0.0f);
+    }
+    bool threw = false;
+    try { ReadOsd(file); } catch (const std::exception&) { threw = true; }
+    CHECK(threw);
+}
+
+TEST(Osd_RejectsDuplicateEntryNames) {
+    const auto file = Temp("ubeconv_duplicate.osd");
+    {
+        std::ofstream out(file, std::ios::binary);
+        const auto write = [&](const auto value) { out.write(reinterpret_cast<const char*>(&value), sizeof(value)); };
+        write(std::uint32_t{0x4F534400});
+        write(std::uint32_t{1});
+        write(std::uint32_t{2});
+        for (int i = 0; i < 2; ++i) {
+            write(std::uint8_t{4});
+            out.write("same", 4);
+            write(std::uint16_t{0});
+        }
+    }
+    bool threw = false;
+    try { ReadOsd(file); } catch (const std::exception&) { threw = true; }
+    CHECK(threw);
+}
+
+TEST(Osd_RejectsTrailingBytes) {
+    const auto file = Temp("ubeconv_trailing.osd");
+    WriteOsd(file, {{"entry", {}}});
+    {
+        std::ofstream out(file, std::ios::binary | std::ios::app);
+        out.put('x');
+    }
     bool threw = false;
     try { ReadOsd(file); } catch (const std::exception&) { threw = true; }
     CHECK(threw);
