@@ -51,6 +51,11 @@ namespace UBEComp::Logic {
         return out;
     }
 
+    bool IsSoftbodyExcludedRaceId(std::string_view editorId) {
+        const auto id = Lower(editorId);
+        return id.find("khajiit") != std::string::npos || id.find("argonian") != std::string::npos;
+    }
+
     std::string NormalizeMeshPath(std::string_view path) { return StripMeshes(Lower(path)); }
 
     std::string StripPgDups(std::string_view normalized) {
