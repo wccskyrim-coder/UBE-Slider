@@ -78,7 +78,8 @@ The race-exclusion check must happen before scheduling conversion and again befo
 
 - [x] Feature branch created from the same commit as upstream `main`.
 - [x] Case-insensitive Khajiit/Argonian EditorID classifier added and unit-tested.
-- [x] Runtime `MorphRace` ancestry exclusion helper added.
+- [x] Runtime `MorphRace` ancestry exclusion helper added, with cycle protection.
+- [x] Multi-level custom-race ancestry rule covered by unit tests.
 - [ ] GT Softbody references and target assets inventoried.
 - [ ] Generic target-profile converter implemented.
 - [ ] Naked-body, armor, figure, and prebuild integration implemented.
