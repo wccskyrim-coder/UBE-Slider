@@ -1155,4 +1155,11 @@ TEST(SoftbodyRaceExcluded_BeastRaceIdsAndCustomDescendantIds) {
     CHECK(!IsSoftbodyExcludedRaceId("NordRace"));
     CHECK(!IsSoftbodyExcludedRaceId("WoodElfRace"));
     CHECK(!IsSoftbodyExcludedRaceId("DremoraRace"));
+
+    const std::array<std::string_view, 3> humanDescendant{"MyCustomRace", "MyIntermediateRace", "NordRace"};
+    const std::array<std::string_view, 3> khajiitDescendant{"MyCustomRace", "MyIntermediateRace", "KhajiitRace"};
+    const std::array<std::string_view, 2> argonianVampire{"MyCustomVampireRace", "ArgonianRaceVampire"};
+    CHECK(!IsSoftbodyExcludedRaceChain(humanDescendant));
+    CHECK(IsSoftbodyExcludedRaceChain(khajiitDescendant));
+    CHECK(IsSoftbodyExcludedRaceChain(argonianVampire));
 }
