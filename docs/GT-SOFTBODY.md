@@ -27,6 +27,31 @@ A custom beast race should only be allowed by a future explicit compatibility ov
 - The conversion-preset posts include a report that a `Softbody conversion (necoco).osp` reference could not be found. This is an individual user's report, not proof that the official installation is always missing a file. It does mean the exact reference files and names must be inventoried from a working installation before hard-coding them.
 - The published instructions warn that automatic outfit conversion cannot handle every complex outfit and may need manual Outfit Studio repair. The native converter must therefore fail safely on incompatible or malformed outfits instead of silently generating broken meshes.
 
+
+## Uploaded Convert REF archive audit
+
+The supplied `Convert REF.7z` was unpacked and its OSP/XML/OSD references inspected:
+
+| Source | OSP | Sliders | OSD references |
+|---|---|---:|---|
+| CBBE | `Softbody Convert Reference (CBBE)` | 158 | 693 entries in its bundled OSD |
+| UBE-Necoco | `Softbody Convert Reference (UBE-Necoco)` | 271 | 74 bundled entries plus 620 references to an external OSD |
+| BHUNP | `Softbody Convert Reference (BHUNP)` | 184 | 867 entries in its bundled OSD |
+
+All three OSPs set `GenWeights=true`, `PreventMorphFile=false`, and `KeepZappedShapes=false`.
+
+### UBE-Necoco-specific findings
+
+The UBE OSP declares `Convert Reference - Feet`, `Convert Reference - Hands`, and `Convert Reference - Head`, as well as the target `Softbody` and auxiliary shapes `body_VaginaOut`, `body_brs`, `body_butt`, and `body_rigid`. Unlike the CBBE and BHUNP references, it does not declare a single shape named `Conversion Reference`; treat it as a separate profile with explicit source/target shape mapping.
+
+**The uploaded archive is missing a required OSD:** 620 OSP data entries point to `ShapeData/GT_Softbody (UBE-Necoco)/GT_Softbody (UBE-Necoco).osd`. These include the target `Softbody` shape's 238 morph entries and the auxiliary body-shape morphs. The archive contains only the 74-entry local `Softbody Convert Reference (UBE-Necoco).osd` used by the split reference shapes. The target OSD must be supplied from the installed GT Softbody BodySlide data before the UBE target can be loaded and tested.
+
+The existing `LoadSliderBody` implementation already honours OSP per-shape `DataFolder` overrides and reads the OSD file named by each slider's `Data` element. It can resolve this project layout once the referenced external OSD is present; the current UBE-specific `LoadAssets` pipeline still needs a separate Softbody profile and shape mapping.
+
+The UBE reference NIF also contains Softbody-specific skeleton name strings. That is a reason to validate actual shape skin instances and the installed skeleton, not proof by itself that each string is a weighted bone. Current `TransferWeights` only writes weights to bones already present in the clothing shape; safe Softbody bone expansion (or explicit fail-safe rejection) remains required.
+
+The archive was audited but its binary reference assets have **not** been copied into this public fork. Keep these third-party game-mod assets outside the repository unless their redistribution terms are confirmed.
+
 ## Current source constraints
 
 The existing converter is UBE-specific:
@@ -80,7 +105,8 @@ The race-exclusion check must happen before scheduling conversion and again befo
 - [x] Case-insensitive Khajiit/Argonian EditorID classifier added and unit-tested.
 - [x] Runtime `MorphRace` ancestry exclusion helper added, with cycle protection.
 - [x] Multi-level custom-race ancestry rule covered by unit tests.
-- [ ] GT Softbody references and target assets inventoried.
+- [x] CBBE, UBE-Necoco and BHUNP reference projects inventoried.
+- [ ] Missing UBE-Necoco target OSD (`GT_Softbody (UBE-Necoco).osd`) supplied and validated.
 - [ ] Generic target-profile converter implemented.
 - [ ] Naked-body, armor, figure, and prebuild integration implemented.
 - [ ] Windows build, unit tests, and in-game validation completed.
