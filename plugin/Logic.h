@@ -24,6 +24,10 @@ namespace UBEComp::Logic {
     std::vector<std::string> UbeRaceCandidates(std::string_view edid, std::string_view morphEdid, std::string_view ini,
                                                bool playerRace);
 
+    // GT Softbody is not assumed compatible with beast-race body plans. The game-facing Records helper also walks
+    // the full MorphRace chain for custom-race descendants.
+    bool IsSoftbodyExcludedRaceId(std::string_view editorId);
+
     // Lowercase, backslashes, no leading "meshes\".
     std::string NormalizeMeshPath(std::string_view path);
     // PGPatcher copies a mesh it patches differently per record to "_pgpatcher_dups\<n>\<path>": the path without
