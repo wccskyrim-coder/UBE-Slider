@@ -1,0 +1,85 @@
+# GT Softbody integration notes
+
+> **Status: groundwork only.** This branch adds a default beast-race exclusion classifier and its unit tests. It does not yet switch the naked body or convert meshes. The GT Softbody references and BodySlide project files must be inspected before implementing the actual converter; no guessed OSP/NIF paths or bone names are hard-coded.
+
+## Intended scope
+
+- Convert the naked body and worn body gear to GT Softbody automatically.
+- Support the player, female NPCs, and custom races that are verified to use a compatible humanoid body/skeleton.
+- Keep the two weight variants, TRI/morph output, skinning data, and armor partitions consistent.
+- Keep UBE conversion isolated from Softbody conversion.
+
+## Race safety policy
+
+Khajiit and Argonian are excluded from GT Softbody by default.
+
+1. Direct Khajiit/Argonian race EditorIDs are excluded, including vampire variants and custom EditorIDs containing either race name.
+2. A custom race is also excluded when any ancestor in its `MorphRace` chain is Khajiit or Argonian.
+3. The runtime helper `Records::SoftbodyExcluded` walks the complete `MorphRace` chain and detects cycles.
+4. This policy is independent of UBE's `[Races]` map. Excluding a race from Softbody must not remove its existing UBE mapping or change UBE behaviour.
+
+A custom beast race should only be allowed by a future explicit compatibility override after its target skeleton, mesh topology, and weight output have been checked. Do not provide a blanket allow-all-beast-races switch.
+
+## What the published Softbody tools tell us
+
+- [GT Softbody - More perfect physical collision of the body](https://www.nexusmods.com/skyrimspecialedition/mods/152103) is the target system. Its public page is adult-gated in this browsing session, so the exact current files and options could not be independently enumerated here.
+- [Bodyslide Automatic Convert For GT-Softbody](https://www.nexusmods.com/skyrimspecialedition/mods/190813) describes a CBBE/BHUNP/UBE-to-Softbody BodySlide automation preset. Its page lists GT Softbody, BodySlide/Outfit Studio 5.8.2+, and Bone Limit Extender as requirements and explicitly says to enable the conversion-reference option when installing Softbody. The published workflow is an Outfit Studio automation, not a drop-in specification for UBE-Slider's native NIF converter.
+- The conversion-preset posts include a report that a `Softbody conversion (necoco).osp` reference could not be found. This is an individual user's report, not proof that the official installation is always missing a file. It does mean the exact reference files and names must be inventoried from a working installation before hard-coding them.
+- The published instructions warn that automatic outfit conversion cannot handle every complex outfit and may need manual Outfit Studio repair. The native converter must therefore fail safely on incompatible or malformed outfits instead of silently generating broken meshes.
+
+## Current source constraints
+
+The existing converter is UBE-specific:
+
+- `core/Convert.cpp` hard-codes the 3BA-to-UBE reference and the UBE torso, hands, and feet slider sets.
+- `Assets::ube`, the merged target mesh, and the figure transfer table are UBE-specific.
+- `plugin/AutoConvert.cpp` writes into `meshes/!UBEGen` and uses UBE manifests and preallocated slots.
+- `plugin/ArmorSelect.cpp` redirects armor meshes through the UBE-generated cache.
+- `plugin/Figure.cpp` builds the UBE target figure table and uses UBE-specific morph keys.
+- The existing race map intentionally supports a limited UBE race family; it is not a Softbody compatibility test.
+
+Softbody must be implemented as a separate target profile, with its own target assets, output directory, cache/manifest version, slot namespace, and runtime state. Do not reuse `!UBEGen` names or UBE manifests; a cached UBE mesh must never be selected as a Softbody output.
+
+## Reference assets required before implementation
+
+Inspect the user's installed GT Softbody / BodySlide files and verify:
+
+- The exact GT Softbody target project/reference `.osp` and its referenced `.osd` slider data.
+- Any 3BA-to-GT-Softbody conversion project/reference (including whether the `necoco` OSP is a separate optional file).
+- Target base shape names, vertex counts, triangle topology, and both weight variants.
+- Target body NIFs and TRI files, and whether the BodySlide output expects zeroed or preset-baked body meshes.
+- Exact skeleton and bone names, including skin-to-bone transforms and any required Softbody helper bones.
+- Required body parts, shape partitions, first-person meshes, and armor slot behaviour.
+
+The Softbody-specific bone list must be handled deliberately. The current `TransferWeights` only transfers weights to bones already present in the clothing NIF; that is not sufficient if Softbody requires additional helper bones. Bone expansion must correctly update the skin instance, bone list, skin transforms, per-bone bounds, vertex weights, and dismember partitions. If a safe and valid expansion cannot be proven for a mesh, preserve the original mesh and report it as unconverted.
+
+## Runtime gates required before enabling Softbody
+
+All Softbody entry points must share one eligibility policy:
+
+- Player naked-body toggle and skin/body selection.
+- Female NPC naked-body selection and figure transfer.
+- Custom-race mapping and `MorphRace` inheritance.
+- Armor addon selection, generated-mesh redirects, and first-equip conversion queue.
+- Offline prebuild task discovery and output manifests.
+
+The race-exclusion check must happen before scheduling conversion and again before applying a generated mesh. If a race is excluded, keep its original body and armor paths and do not leave Softbody morph keys or generated-gear references attached. Switching away from a compatible race must also clear any Softbody-only state. Any failed conversion must fail closed and retain the source outfit.
+
+## Implementation sequence
+
+1. Inventory the installed GT Softbody and BodySlide reference assets; record exact names, topology, and skeleton requirements.
+2. Add a generic conversion target profile while preserving UBE's current defaults and tests.
+3. Add a separate Softbody converter, cache namespace, manifest, slots, and offline prebuild target.
+4. Add runtime selection for the player, female NPCs, and verified custom races, with the beast-race exclusion checked before any conversion or redirect.
+5. Add tests for reference validation, race eligibility, cache isolation, bone expansion, and fail-safe fallback.
+6. Build and run the unit suite, then test in game with a human race, a custom human-derived race, Khajiit, and Argonian.
+
+## Branch progress
+
+- [x] Feature branch created from the same commit as upstream `main`.
+- [x] Case-insensitive Khajiit/Argonian EditorID classifier added and unit-tested.
+- [x] Runtime `MorphRace` ancestry exclusion helper added.
+- [ ] GT Softbody references and target assets inventoried.
+- [ ] Generic target-profile converter implemented.
+- [ ] Naked-body, armor, figure, and prebuild integration implemented.
+- [ ] Windows build, unit tests, and in-game validation completed.
