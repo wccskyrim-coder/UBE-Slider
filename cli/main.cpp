@@ -164,45 +164,84 @@ namespace {
         return 0;
     }
 
-    // Preflight the UBE-Necoco GT Softbody reference profile. This loads the exact OSP/OSD mappings
-    // through the same reader used by the converter and checks every sparse morph index against its NIF shape.
+    // Validate every UBE-Necoco GT Softbody OSP installed under the supplied BodySlide roots.
+    // Missing FutaPatch OSD data is reported as deferred; all other references fail closed.
     int SoftbodyCheck(const Args& a) {
         if (a.roots.empty() || !a.positional.empty()) return Usage();
-        constexpr std::string_view kOsp = "SliderSets/Softbody Convert Reference (UBE-Necoco).osp";
-        constexpr std::string_view kSet = "Softbody Convert Reference (UBE-Necoco)";
-        constexpr std::array<std::string_view, 8> kShapes{
-            "Softbody", "body_VaginaOut", "body_brs", "body_butt", "body_rigid",
-            "Convert Reference - Feet", "Convert Reference - Hands", "Convert Reference - Head"};
-        std::size_t failed = 0;
-        for (const auto shapeName : kShapes) {
-            const auto body = LoadSliderBody(a.roots, std::filesystem::path(kOsp), std::string(kSet), std::string(shapeName));
-            std::size_t offsets = 0, maxIndex = 0, outOfRange = 0;
-            bool hasIndex = false;
-            for (const auto& [slider, diff] : body.sliders) {
-                offsets += diff.size();
-                for (const auto& [index, delta] : diff) {
-                    maxIndex = std::max(maxIndex, static_cast<std::size_t>(index));
-                    hasIndex = true;
-                    outOfRange += index >= body.base.size();
+        std::vector<std::filesystem::path> projects;
+        for (const auto& root : a.roots) {
+            const auto dir = root / "SliderSets";
+            if (!std::filesystem::is_directory(dir)) continue;
+            for (const auto& entry : std::filesystem::directory_iterator(dir)) {
+                if (!entry.is_regular_file() || Lower(entry.path().extension().string()) != ".osp") continue;
+                const auto name = Lower(entry.path().filename().string());
+                if (name.find("ube-necoco") == std::string::npos && name.find("ube necoco") == std::string::npos) continue;
+                if (std::ranges::find(projects, entry.path()) == projects.end()) projects.push_back(entry.path());
+            }
+        }
+        std::ranges::sort(projects);
+        if (projects.empty()) throw std::runtime_error("no UBE-Necoco GT Softbody OSP projects found under SliderSets");
+
+        std::size_t passed = 0, failed = 0, deferred = 0;
+        for (const auto& project : projects) {
+            std::vector<OspSet> sets;
+            try {
+                sets = ReadOsp(project);
+            } catch (const std::exception& e) {
+                std::printf("%s: FAILED (%s)\n", PathText(project.filename()).c_str(), e.what());
+                ++failed;
+                continue;
+            }
+            for (const auto& set : sets) {
+                std::printf("\n[%s / %s]\n", PathText(project.filename()).c_str(), set.name.c_str());
+                for (const auto& shape : set.shapes) {
+                    if (shape.name == "SoftbodyFutaPatch") {
+                        std::size_t refs = 0;
+                        for (const auto& slider : set.sliders)
+                            refs += static_cast<std::size_t>(std::ranges::count_if(slider.data, [&](const OspData& d) {
+                                return d.target == shape.name;
+                            }));
+                        std::printf("  %-30s DEFERRED (%zu OSD refs; FutaPatch OSD not supplied)\n",
+                                    shape.name.c_str(), refs);
+                        ++deferred;
+                        continue;
+                    }
+                    try {
+                        const auto body = LoadSliderBody(a.roots, std::filesystem::path("SliderSets") / project.filename(),
+                                                         set.name, shape.name);
+                        std::size_t offsets = 0, maxIndex = 0;
+                        bool hasIndex = false;
+                        for (const auto& [slider, diff] : body.sliders) {
+                            offsets += diff.size();
+                            for (const auto& [index, delta] : diff) {
+                                if (!std::isfinite(delta.x) || !std::isfinite(delta.y) || !std::isfinite(delta.z))
+                                    throw std::runtime_error("non-finite offset in slider " + slider);
+                                maxIndex = std::max(maxIndex, static_cast<std::size_t>(index));
+                                hasIndex = true;
+                                if (index >= body.base.size())
+                                    throw std::runtime_error("vertex index " + std::to_string(index) + " exceeds " +
+                                                             std::to_string(body.base.size()) + " vertices");
+                            }
+                        }
+                        if (body.base.empty() || body.normals.size() != body.base.size() ||
+                            body.weights.size() != body.base.size() || body.sliders.empty())
+                            throw std::runtime_error("empty or inconsistent source shape/slider data");
+                        std::printf("  %-30s %7zu verts  %4zu sliders  %9zu offsets  %3zu bones  max index ",
+                                    shape.name.c_str(), body.base.size(), body.sliders.size(), offsets, body.bones.size());
+                        if (hasIndex) std::printf("%zu", maxIndex);
+                        else std::printf("-");
+                        std::printf("  OK\n");
+                        ++passed;
+                    } catch (const std::exception& e) {
+                        std::printf("  %-30s FAILED (%s)\n", shape.name.c_str(), e.what());
+                        ++failed;
+                    }
                 }
             }
-            const auto weighted = static_cast<std::size_t>(
-                std::ranges::count_if(body.weights, [](const auto& weights) { return !weights.empty(); }));
-            const bool ok = !body.base.empty() && body.normals.size() == body.base.size() &&
-                            body.weights.size() == body.base.size() && !body.sliders.empty() && outOfRange == 0;
-            std::printf("%-30s %7zu verts  %4zu sliders  %9zu offsets  %3zu bones  %7zu weighted verts  max index ",
-                        body.shape.c_str(), body.base.size(), body.sliders.size(), offsets, body.bones.size(), weighted);
-            if (hasIndex) std::printf("%zu", maxIndex);
-            else std::printf("-");
-            std::printf("  %s", ok ? "OK" : "FAILED");
-            if (outOfRange) std::printf(" (%zu offsets outside shape)", outOfRange);
-            std::printf("\n");
-            failed += !ok;
         }
-        std::printf("GT Softbody UBE-Necoco reference: %zu/%zu shapes passed\n", kShapes.size() - failed, kShapes.size());
+        std::printf("\nSoftbody preflight: %zu passed, %zu failed, %zu deferred\n", passed, failed, deferred);
         return failed ? 1 : 0;
     }
-
     int RefSign(const Args& a) {
         if (a.roots.empty()) return Usage();
         const auto assets = LoadAssets(a.roots);
