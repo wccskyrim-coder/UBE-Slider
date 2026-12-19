@@ -150,9 +150,17 @@ SliderBody LoadSliderBody(const std::vector<std::filesystem::path>& roots, const
             if (it == osdCache.end()) it = osdCache.emplace(osdPath, ReadOsd(osdPath)).first;
             auto& osd = it->second;
             const auto entry = osd.find(data.entry);
-            if (entry == osd.end()) continue;
+            if (entry == osd.end())
+                throw std::runtime_error("OSD entry '" + data.entry + "' referenced by slider '" + slider.name +
+                                         "' is missing from " + PathText(osdPath));
             auto& out = body.sliders[slider.name];
-            for (const auto& [i, d] : entry->second) out[i] = OffsetToGlobal(nif, shape, d);
+            for (const auto& [i, d] : entry->second) {
+                if (i >= body.base.size())
+                    throw std::runtime_error("OSD vertex index " + std::to_string(i) + " in entry '" + data.entry +
+                                             "' exceeds shape '" + shapeName + "' (" + std::to_string(body.base.size()) +
+                                             " vertices) in " + PathText(body.nif));
+                out[i] = OffsetToGlobal(nif, shape, d);
+            }
         }
         const auto value = [&](float v) { return slider.invert ? 1.0f - v / 100.0f : v / 100.0f; };
         const std::array<float, 2> d{value(slider.smallValue), value(slider.big)};
