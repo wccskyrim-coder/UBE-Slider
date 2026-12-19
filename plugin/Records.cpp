@@ -338,6 +338,16 @@ namespace UBEComp::Records {
         return it != g_vanilla.end() ? it->second : nullptr;
     }
 
+    bool SoftbodyExcluded(const RE::TESRace* race) {
+        // A custom race can inherit through another custom MorphRace. Walk until the chain ends or repeats.
+        std::unordered_set<const RE::TESRace*> seen;
+        for (auto* current = race; current && seen.insert(current).second; current = current->morphRace) {
+            const char* edid = current->GetFormEditorID();
+            if (edid && Logic::IsSoftbodyExcludedRaceId(edid)) return true;
+        }
+        return false;
+    }
+
     bool IsUbeAddon(const RE::TESObjectARMA* addon) {
         if (!addon) return false;
         if (g_ubeRaces.contains(addon->race)) return true;
