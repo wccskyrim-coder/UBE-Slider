@@ -77,6 +77,7 @@ namespace {
                      "  ubeconv-cli bones <nif> [max height]\n"
                      "  ubeconv-cli morphclip <nif> <tri> [value | <preset.xml> [weight]] [--save <nif>]\n"
                      "  ubeconv-cli refsign --root <BodySlide dir> [--root ...]\n"
+                     "  ubeconv-cli softbody-check --root <BodySlide dir> [--root ...] (UBE-Necoco reference preflight)\n"
                      "  ubeconv-cli convert --root <dir> [--root ...] <in.nif> <out.nif> <out.tri> <bodyTriPath> [--cut D] [--built <torso.nif>] [--no-weights] [--shapes-of <built.nif>] [--material-of <game.nif>]\n"
                      "  ubeconv-cli compare <a.nif> <b.nif>\n"
                      "  ubeconv-cli eyes <reference.nif> <nif> [<nif> ...]\n"
@@ -161,6 +162,45 @@ namespace {
             }
         }
         return 0;
+    }
+
+    // Preflight the UBE-Necoco GT Softbody reference profile. This loads the exact OSP/OSD mappings
+    // through the same reader used by the converter and checks every sparse morph index against its NIF shape.
+    int SoftbodyCheck(const Args& a) {
+        if (a.roots.empty() || !a.positional.empty()) return Usage();
+        constexpr std::string_view kOsp = "SliderSets/Softbody Convert Reference (UBE-Necoco).osp";
+        constexpr std::string_view kSet = "Softbody Convert Reference (UBE-Necoco)";
+        constexpr std::array<std::string_view, 8> kShapes{
+            "Softbody", "body_VaginaOut", "body_brs", "body_butt", "body_rigid",
+            "Convert Reference - Feet", "Convert Reference - Hands", "Convert Reference - Head"};
+        std::size_t failed = 0;
+        for (const auto shapeName : kShapes) {
+            const auto body = LoadSliderBody(a.roots, std::filesystem::path(kOsp), std::string(kSet), std::string(shapeName));
+            std::size_t offsets = 0, maxIndex = 0, outOfRange = 0;
+            bool hasIndex = false;
+            for (const auto& [slider, diff] : body.sliders) {
+                offsets += diff.size();
+                for (const auto& [index, delta] : diff) {
+                    maxIndex = std::max(maxIndex, static_cast<std::size_t>(index));
+                    hasIndex = true;
+                    outOfRange += index >= body.base.size();
+                }
+            }
+            const auto weighted = static_cast<std::size_t>(
+                std::ranges::count_if(body.weights, [](const auto& weights) { return !weights.empty(); }));
+            const bool ok = !body.base.empty() && body.normals.size() == body.base.size() &&
+                            body.weights.size() == body.base.size() && !body.sliders.empty() && outOfRange == 0;
+            std::printf("%-30s %7zu verts  %4zu sliders  %9zu offsets  %3zu bones  %7zu weighted verts  max index ",
+                        body.shape.c_str(), body.base.size(), body.sliders.size(), offsets, body.bones.size(), weighted);
+            if (hasIndex) std::printf("%zu", maxIndex);
+            else std::printf("-");
+            std::printf("  %s", ok ? "OK" : "FAILED");
+            if (outOfRange) std::printf(" (%zu offsets outside shape)", outOfRange);
+            std::printf("\n");
+            failed += !ok;
+        }
+        std::printf("GT Softbody UBE-Necoco reference: %zu/%zu shapes passed\n", kShapes.size() - failed, kShapes.size());
+        return failed ? 1 : 0;
     }
 
     int RefSign(const Args& a) {
@@ -832,6 +872,7 @@ int main(int argc, char** argv) {
         if (cmd == "bones") return BonesCmd(args);
         if (cmd == "morphclip") return MorphClipCmd(args);
         if (cmd == "refsign") return RefSign(args);
+        if (cmd == "softbody-check") return SoftbodyCheck(args);
         if (cmd == "convert") return ConvertCmd(args);
         if (cmd == "compare") return CompareCmd(args);
         if (cmd == "eyes") return EyesCmd(args);
