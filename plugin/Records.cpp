@@ -341,11 +341,11 @@ namespace UBEComp::Records {
     bool SoftbodyExcluded(const RE::TESRace* race) {
         // A custom race can inherit through another custom MorphRace. Walk until the chain ends or repeats.
         std::unordered_set<const RE::TESRace*> seen;
+        std::vector<std::string_view> ancestry;
         for (auto* current = race; current && seen.insert(current).second; current = current->morphRace) {
-            const char* edid = current->GetFormEditorID();
-            if (edid && Logic::IsSoftbodyExcludedRaceId(edid)) return true;
+            if (const char* edid = current->GetFormEditorID(); edid && *edid) ancestry.emplace_back(edid);
         }
-        return false;
+        return Logic::IsSoftbodyExcludedRaceChain(ancestry);
     }
 
     bool IsUbeAddon(const RE::TESObjectARMA* addon) {
