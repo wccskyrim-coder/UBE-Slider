@@ -1144,3 +1144,15 @@ TEST(VanillaRacesFor_CounterpartsOfUbeOnlyAddons) {
     const std::array<int*, 1> none{&other};
     CHECK(VanillaRacesFor<int>(none, vanillaFor, {}).empty());
 }
+
+
+TEST(SoftbodyRaceExcluded_BeastRaceIdsAndCustomDescendantIds) {
+    CHECK(IsSoftbodyExcludedRaceId("KhajiitRace"));
+    CHECK(IsSoftbodyExcludedRaceId("khajiitracevampire"));
+    CHECK(IsSoftbodyExcludedRaceId("MyKhajiitHybridRace"));
+    CHECK(IsSoftbodyExcludedRaceId("ArgonianRace"));
+    CHECK(IsSoftbodyExcludedRaceId("CustomArgonianVampireRace"));
+    CHECK(!IsSoftbodyExcludedRaceId("NordRace"));
+    CHECK(!IsSoftbodyExcludedRaceId("WoodElfRace"));
+    CHECK(!IsSoftbodyExcludedRaceId("DremoraRace"));
+}
