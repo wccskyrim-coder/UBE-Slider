@@ -50,6 +50,8 @@ The external OSD contains 1,195,110 sparse vertex offsets. The highest reference
 
 The existing `LoadSliderBody` implementation already honours OSP per-shape `DataFolder` overrides and reads the OSD file named by each slider's `Data` element. It can resolve this project layout once the referenced external OSD is present; the current UBE-specific `LoadAssets` pipeline still needs a separate Softbody profile and shape mapping.
 
+A developer preflight command, `ubeconv-cli softbody-check --root "<BodySlide dir>" [--root ...]`, has been added. It loads the eight conversion-relevant shapes through `LoadSliderBody`, reports their vertex/slider/offset/bone counts, and fails if any sparse OSD vertex index lies outside its NIF shape. This command is source-added but has not yet been built or executed against a Windows BodySlide installation.
+
 The UBE reference NIF also contains Softbody-specific skeleton name strings. That is a reason to validate actual shape skin instances and the installed skeleton, not proof by itself that each string is a weighted bone. Current `TransferWeights` only writes weights to bones already present in the clothing shape; safe Softbody bone expansion (or explicit fail-safe rejection) remains required.
 
 The archive was audited but its binary reference assets have **not** been copied into this public fork. Keep these third-party game-mod assets outside the repository unless their redistribution terms are confirmed.
