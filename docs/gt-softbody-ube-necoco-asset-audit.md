@@ -28,7 +28,7 @@ The XML points to:
 - Output path: `Meshes\\!UBE\\Body`
 - Output stem: `femalebody_tangent`
 - 8 shapes: `Box001`, `Box002`, `Softbody`, `VirtualGround`, `body_VaginaOut`, `body_brs`, `body_butt`, `body_rigid`
-- 237 sliders and 621 OSD data entries. The hidden `SkinnyMorph` slider has the BodySlide default `small=100`, `big=0` (effective `_0` default 1.0, `_1` default 0.0), which must be included when checking the built body. Distributed as:
+- 237 sliders and 621 OSD data entries; all referenced OSD files resolve inside the uploaded archive. The hidden `SkinnyMorph` slider has the BodySlide default `small=100`, `big=0` (effective `_0` default 1.0, `_1` default 0.0), which must be included when checking the built body. Distributed as:
   - `Softbody`: 237
   - `body_rigid`: 134
   - `body_brs`: 116
@@ -54,7 +54,7 @@ The same OSP contains multiple target meshes, not merely one torso. Future conve
   - `Softbody`
   - `VirtualGround`
   - `body_VaginaOut`, `body_brs`, `body_butt`, `body_rigid`
-- 271 sliders and 694 OSD data entries.
+- 271 sliders and 694 OSD data entries; all referenced OSD files resolve inside the uploaded archive.
 - The `Softbody` and `body_*` shapes use the ShapeData folder `GT_Softbody (UBE-Necoco)`; the three `Convert Reference - Head/Hands/Feet` shapes use the conversion-reference folder's local OSD.
 
 This shape/data-folder split is important: the conversion reference combines the named `Convert Reference - Head/Hands/Feet` meshes with target Softbody body shapes and target morph data. The implementation must load each shape through its OSP `DataFolder` rules rather than assuming all OSD files live beside the reference NIF. Their exact geometric role must be measured from the NIF and OSD before assigning them a source/target meaning in code.
