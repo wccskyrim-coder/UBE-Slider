@@ -189,10 +189,11 @@ The Papyrus scripts require `RaceMenuBase.psc`, extracted from `RaceMenu.bsa` wi
 
 Without `PAPYRUS_COMPILER` only the ESP is built. `package.ps1` builds `dist\UBE-Slider-<version>.7z` after `tools/privacy-check-dist.sh` prints `CLEAN`.
 
-Offline diagnostic and conversion CLI (`build\ubeconv-cli.exe`; the release archive ships it as `tools\ubeconv-cli.exe`):
+Offline diagnostic and conversion CLI (`build\ubeconv-cli.exe`; the release archive ships it as `tools\ubeconv-cli.exe`). `softbody-probe` lists installed GT Softbody BodySlide sets and can dump the bone lists of a reference body NIF:
 
 ```bat
 ubeconv-cli inspect <nif|tri>
+ubeconv-cli softbody-probe --root <BodySlide dir> [--root ...] [--nif <reference body.nif>]
 ubeconv-cli expressions <vanilla head.nif> <vanilla.tri> <ube head.nif> <ube.tri> <out dir> <brows.nif> <brows.tri> [<part.nif> <part.tri> ...]
 ubeconv-cli bones <nif> [max height]
 ubeconv-cli morphclip <nif> <tri> [value | <preset.xml> [weight]]

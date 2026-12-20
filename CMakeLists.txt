@@ -42,7 +42,7 @@ add_executable(ubeconv-tests
 target_link_libraries(ubeconv-tests PRIVATE ubeconv)
 add_test(NAME ubeconv-tests COMMAND ubeconv-tests)
 
-add_executable(ubeconv-cli cli/main.cpp cli/dryrun.cpp cli/prebuild.cpp cli/morphs.cpp)
+add_executable(ubeconv-cli cli/main.cpp cli/dryrun.cpp cli/prebuild.cpp cli/morphs.cpp cli/softbody.cpp)
 target_link_libraries(ubeconv-cli PRIVATE ubeconv)
 if (MSVC)
     target_compile_options(ubeconv-cli PRIVATE /permissive- /Zc:preprocessor /utf-8)

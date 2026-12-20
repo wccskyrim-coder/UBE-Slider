@@ -24,6 +24,7 @@ using namespace ubeconv;
 int DryRun(int argc, char** argv);  // dryrun.cpp
 int Prebuild(int argc, char** argv);  // prebuild.cpp
 int Morphs(int argc, char** argv);  // morphs.cpp
+int SoftbodyProbe(int argc, char** argv);  // softbody.cpp
 
 namespace {
     const char* KindName(PartKind k) {
@@ -77,6 +78,7 @@ namespace {
                      "  ubeconv-cli bones <nif> [max height]\n"
                      "  ubeconv-cli morphclip <nif> <tri> [value | <preset.xml> [weight]] [--save <nif>]\n"
                      "  ubeconv-cli refsign --root <BodySlide dir> [--root ...]\n"
+                     "  ubeconv-cli softbody-probe --root <BodySlide dir> [--root ...] [--nif <reference body.nif>]\n"
                      "  ubeconv-cli convert --root <dir> [--root ...] <in.nif> <out.nif> <out.tri> <bodyTriPath> [--cut D] [--built <torso.nif>] [--no-weights] [--shapes-of <built.nif>] [--material-of <game.nif>]\n"
                      "  ubeconv-cli compare <a.nif> <b.nif>\n"
                      "  ubeconv-cli eyes <reference.nif> <nif> [<nif> ...]\n"
@@ -830,6 +832,7 @@ int main(int argc, char** argv) {
         const std::string cmd = argv[1];
         if (cmd == "inspect") return Inspect(args);
         if (cmd == "bones") return BonesCmd(args);
+        if (cmd == "softbody-probe") return SoftbodyProbe(argc, argv);
         if (cmd == "morphclip") return MorphClipCmd(args);
         if (cmd == "refsign") return RefSign(args);
         if (cmd == "convert") return ConvertCmd(args);
