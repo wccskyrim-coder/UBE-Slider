@@ -78,7 +78,7 @@ namespace {
                      "  ubeconv-cli bones <nif> [max height]\n"
                      "  ubeconv-cli morphclip <nif> <tri> [value | <preset.xml> [weight]] [--save <nif>]\n"
                      "  ubeconv-cli refsign --root <BodySlide dir> [--root ...]\n"
-                     "  ubeconv-cli softbody-audit --root <BodySlide directory> [--root <additional BodySlide directory> ...]\n"
+                     "  ubeconv-cli softbody-audit --root <BodySlide directory> [--root <additional BodySlide directory> ...] [--built0 <body_0.nif>] [--built1 <body_1.nif>]\n"
                      "  ubeconv-cli convert --root <dir> [--root ...] <in.nif> <out.nif> <out.tri> <bodyTriPath> [--cut D] [--built <torso.nif>] [--no-weights] [--shapes-of <built.nif>] [--material-of <game.nif>]\n"
                      "  ubeconv-cli compare <a.nif> <b.nif>\n"
                      "  ubeconv-cli eyes <reference.nif> <nif> [<nif> ...]\n"

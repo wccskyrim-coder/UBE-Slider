@@ -87,7 +87,7 @@ The package provides separate `Softbody Convert Reference` sets for BHUNP, CBBE,
 5. Keep Softbody-specific XML, skeleton nodes, breast/butt physics, and collision data intact; never fold Softbody physics bones into `NPC Spine2` merely because the old UBE rigid-armor path did so.
 6. Route the resulting mesh under a separate cache namespace and only publish it when all shape, bone, partition, and morph validations pass.
 
-The conversion reference's exact shape topology and per-shape bone membership must be measured by the new `softbody-audit` CLI against the supplied files before implementing the geometry/weight transformation. The current code change adds that read-only audit; it does not claim to have implemented the final converter.
+The conversion reference's exact shape topology and per-shape bone membership must be measured by the new `softbody-audit` CLI against the supplied files before implementing the geometry/weight transformation. The command also accepts `--built0` and `--built1` so actual BodySlide outputs can be compared against the OSP's `_0` and `_1` defaults, including the hidden `SkinnyMorph` default. The current code change adds that read-only audit; it does not claim to have implemented the final converter.
 
 ## Uploaded archive identifiers (SHA-256 prefixes)
 

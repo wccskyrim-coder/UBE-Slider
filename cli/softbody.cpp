@@ -69,6 +69,39 @@ namespace {
         for (const auto& bone : sorted) std::printf("    bone: %s\n", bone.c_str());
     }
 
+    void InspectBuiltBody(const char* label, const fs::path& file, const ubeconv::SliderBody& expected, int variant) {
+        nifly::NifFile nif;
+        if (nif.Load(file) != 0) throw std::runtime_error("cannot load built body: " + ubeconv::PathText(file));
+        auto* shape = ubeconv::FindShape(nif, expected.shape);
+        if (!shape) throw std::runtime_error("built body shape missing: " + expected.shape + " in " + ubeconv::PathText(file));
+        const auto actual = ubeconv::GlobalVerts(nif, shape);
+        const auto defaults = ubeconv::DefaultShape(expected, variant);
+        std::printf("\n[%s]\n  File: %s\n  Shape: %s\n  Vertices: %zu\n",
+                    label, ubeconv::PathText(file).c_str(), expected.shape.c_str(), actual.size());
+        if (actual.size() != defaults.size()) {
+            std::printf("  Topology mismatch: expected %zu vertices from the OSP target.\n", defaults.size());
+            return;
+        }
+        double sum = 0.0;
+        float maximum = 0.0f;
+        for (std::size_t i = 0; i < actual.size(); ++i) {
+            const float d = actual[i].DistanceTo(defaults[i]);
+            sum += d;
+            maximum = std::max(maximum, d);
+        }
+        const double mean = actual.empty() ? 0.0 : sum / static_cast<double>(actual.size());
+        std::vector<std::string> bones;
+        nif.GetShapeBoneList(shape, bones);
+        std::unordered_set<std::string> actualBones(bones.begin(), bones.end());
+        std::vector<std::string> missing;
+        for (const auto& bone : expected.bones)
+            if (!actualBones.contains(bone)) missing.push_back(bone);
+        std::printf("  Expected BodySlide default (_%d): mean vertex delta %.6f, max %.6f\n"
+                    "  Bones: %zu (target reference has %zu), expected bones missing: %zu\n",
+                    variant, mean, maximum, bones.size(), expected.bones.size(), missing.size());
+        for (const auto& bone : missing) std::printf("    missing bone: %s\n", bone.c_str());
+    }
+
     void CompareBodyBases(const ubeconv::SliderBody& target, const ubeconv::SliderBody& reference) {
         std::printf("\n[Target body / reference-body comparison]\n");
         if (target.base.size() != reference.base.size()) {
@@ -91,17 +124,22 @@ namespace {
 
 int SoftbodyAudit(int argc, char** argv) {
     std::vector<fs::path> roots;
+    fs::path built0, built1;
     for (int i = 2; i < argc; ++i) {
         const std::string arg = argv[i];
         if (arg == "--root" && i + 1 < argc) {
             roots.emplace_back(argv[++i]);
+        } else if (arg == "--built0" && i + 1 < argc) {
+            built0 = argv[++i];
+        } else if (arg == "--built1" && i + 1 < argc) {
+            built1 = argv[++i];
         } else {
             throw std::invalid_argument("softbody-audit: unknown or incomplete option: " + arg);
         }
     }
     if (roots.empty()) {
         std::fprintf(stderr,
-                     "usage: ubeconv-cli softbody-audit --root <BodySlide directory> [--root <additional BodySlide directory> ...]\n");
+                     "usage: ubeconv-cli softbody-audit --root <BodySlide directory> [--root <additional BodySlide directory> ...] [--built0 <femalebody_tangent_0.nif>] [--built1 <femalebody_tangent_1.nif>]\n");
         return 2;
     }
 
@@ -142,6 +180,8 @@ int SoftbodyAudit(int argc, char** argv) {
     PrintBody("Built body target shape", targetBody);
     PrintBody("Conversion-reference Softbody shape", referenceBody);
     CompareBodyBases(targetBody, referenceBody);
+    if (!built0.empty()) InspectBuiltBody("Built body weight 0", built0, targetBody, 0);
+    if (!built1.empty()) InspectBuiltBody("Built body weight 1", built1, targetBody, 1);
 
     std::printf("\n[Target auxiliary shapes]\n");
     for (const char* name : {"body_brs", "body_butt", "body_VaginaOut", "body_rigid"}) {
