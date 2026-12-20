@@ -4,6 +4,8 @@
 #include <tinyxml2.h>
 
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <set>
@@ -69,37 +71,164 @@ namespace {
         for (const auto& bone : sorted) std::printf("    bone: %s\n", bone.c_str());
     }
 
-    void InspectBuiltBody(const char* label, const fs::path& file, const ubeconv::SliderBody& expected, int variant) {
+    using TriangleKey = std::array<std::uint32_t, 3>;
+    using PerVertexWeights = std::vector<std::unordered_map<std::string, float>>;
+
+    std::vector<TriangleKey> TriangleKeys(const std::vector<nifly::Triangle>& tris) {
+        std::vector<TriangleKey> keys;
+        keys.reserve(tris.size());
+        for (const auto& tri : tris) {
+            TriangleKey key{tri.p1, tri.p2, tri.p3};
+            std::ranges::sort(key);
+            keys.push_back(key);
+        }
+        std::ranges::sort(keys);
+        return keys;
+    }
+
+    PerVertexWeights ExpectedWeights(const ubeconv::SliderBody& body) {
+        PerVertexWeights out(body.weights.size());
+        for (std::size_t v = 0; v < body.weights.size(); ++v) {
+            for (const auto& [bone, weight] : body.weights[v]) {
+                if (bone < body.bones.size() && weight > 0.0f)
+                    out[v][body.bones[bone]] += weight;
+            }
+        }
+        return out;
+    }
+
+    PerVertexWeights BuiltWeights(nifly::NifFile& nif, nifly::NiShape* shape,
+                                  const std::vector<std::string>& bones, std::size_t vertexCount) {
+        PerVertexWeights out(vertexCount);
+        for (std::size_t b = 0; b < bones.size(); ++b) {
+            std::unordered_map<std::uint16_t, float> weights;
+            nif.GetShapeBoneWeights(shape, static_cast<std::uint32_t>(b), weights);
+            for (const auto& [vertex, weight] : weights) {
+                if (vertex < out.size() && weight > 0.0f) out[vertex][bones[b]] += weight;
+            }
+        }
+        return out;
+    }
+
+    bool InspectBuiltShape(const char* label, const fs::path& file,
+                           const ubeconv::SliderBody& expected, int variant) {
         nifly::NifFile nif;
-        if (nif.Load(file) != 0) throw std::runtime_error("cannot load built body: " + ubeconv::PathText(file));
-        auto* shape = ubeconv::FindShape(nif, expected.shape);
-        if (!shape) throw std::runtime_error("built body shape missing: " + expected.shape + " in " + ubeconv::PathText(file));
+        if (nif.Load(file) != 0) throw std::runtime_error("cannot load built NIF: " + ubeconv::PathText(file));
+
+        std::vector<nifly::NiShape*> matches;
+        for (auto* candidate : nif.GetShapes())
+            if (candidate->name.get() == expected.shape) matches.push_back(candidate);
+
+        std::printf("\n[%s / %s]\n  File: %s\n", label, expected.shape.c_str(),
+                    ubeconv::PathText(file).c_str());
+        if (matches.size() != 1) {
+            std::printf("  Shape matches: %zu (expected exactly one); %s\n",
+                        matches.size(), matches.empty() ? "shape missing" : "duplicate shape names");
+            return false;
+        }
+
+        auto* shape = matches.front();
         const auto actual = ubeconv::GlobalVerts(nif, shape);
         const auto defaults = ubeconv::DefaultShape(expected, variant);
-        std::printf("\n[%s]\n  File: %s\n  Shape: %s\n  Vertices: %zu\n",
-                    label, ubeconv::PathText(file).c_str(), expected.shape.c_str(), actual.size());
+        std::vector<nifly::Triangle> actualTris;
+        const bool gotTriangles = shape->GetTriangles(actualTris);
+        std::vector<std::string> actualBones;
+        nif.GetShapeBoneList(shape, actualBones);
+
+        std::printf("  Vertices: %zu / %zu expected\n  Triangles: %zu / %zu expected\n",
+                    actual.size(), defaults.size(), actualTris.size(), expected.tris.size());
+
+        bool pass = true;
         if (actual.size() != defaults.size()) {
-            std::printf("  Topology mismatch: expected %zu vertices from the OSP target.\n", defaults.size());
-            return;
+            std::printf("  Position check: FAIL (vertex count differs; index comparison skipped)\n");
+            pass = false;
+        } else {
+            double sum = 0.0;
+            float maximum = 0.0f;
+            for (std::size_t i = 0; i < actual.size(); ++i) {
+                const float d = actual[i].DistanceTo(defaults[i]);
+                sum += d;
+                maximum = std::max(maximum, d);
+            }
+            const double mean = actual.empty() ? 0.0 : sum / static_cast<double>(actual.size());
+            constexpr float kPositionTolerance = 0.001f;
+            const bool positionsOk = maximum <= kPositionTolerance;
+            std::printf("  Default _%d positions: mean delta %.6f, max %.6f (tolerance %.3f): %s\n",
+                        variant, mean, maximum, kPositionTolerance, positionsOk ? "PASS" : "FAIL");
+            pass = pass && positionsOk;
         }
-        double sum = 0.0;
-        float maximum = 0.0f;
-        for (std::size_t i = 0; i < actual.size(); ++i) {
-            const float d = actual[i].DistanceTo(defaults[i]);
-            sum += d;
-            maximum = std::max(maximum, d);
+
+        if (!gotTriangles) {
+            std::printf("  Triangle check: FAIL (NIF shape has no readable triangle list)\n");
+            pass = false;
+        } else {
+            const auto expectedKeys = TriangleKeys(expected.tris);
+            const auto actualKeys = TriangleKeys(actualTris);
+            const bool trianglesOk = expectedKeys == actualKeys;
+            std::printf("  Triangle topology: %s\n", trianglesOk ? "PASS (same indexed faces)" : "FAIL (face/index set differs)");
+            pass = pass && trianglesOk;
         }
-        const double mean = actual.empty() ? 0.0 : sum / static_cast<double>(actual.size());
-        std::vector<std::string> bones;
-        nif.GetShapeBoneList(shape, bones);
-        std::unordered_set<std::string> actualBones(bones.begin(), bones.end());
-        std::vector<std::string> missing;
+
+        std::unordered_set<std::string> actualBoneSet(actualBones.begin(), actualBones.end());
+        std::vector<std::string> missingBones;
         for (const auto& bone : expected.bones)
-            if (!actualBones.contains(bone)) missing.push_back(bone);
-        std::printf("  Expected BodySlide default (_%d): mean vertex delta %.6f, max %.6f\n"
-                    "  Bones: %zu (target reference has %zu), expected bones missing: %zu\n",
-                    variant, mean, maximum, bones.size(), expected.bones.size(), missing.size());
-        for (const auto& bone : missing) std::printf("    missing bone: %s\n", bone.c_str());
+            if (!actualBoneSet.contains(bone)) missingBones.push_back(bone);
+        std::printf("  Bones: %zu actual / %zu expected; missing expected bones: %zu\n",
+                    actualBones.size(), expected.bones.size(), missingBones.size());
+        for (const auto& bone : missingBones) std::printf("    missing bone: %s\n", bone.c_str());
+        pass = pass && missingBones.empty();
+
+        if (actual.size() == defaults.size()) {
+            const auto expectedWeights = ExpectedWeights(expected);
+            const auto actualWeights = BuiltWeights(nif, shape, actualBones, actual.size());
+            std::size_t expectedWeighted = 0, actualWeighted = 0, differingVertices = 0;
+            std::size_t expectedEntries = 0, actualEntries = 0;
+            float maximumWeightDelta = 0.0f;
+            constexpr float kWeightTolerance = 0.0001f;
+            for (std::size_t v = 0; v < actual.size(); ++v) {
+                if (!expectedWeights[v].empty()) ++expectedWeighted;
+                if (!actualWeights[v].empty()) ++actualWeighted;
+                expectedEntries += expectedWeights[v].size();
+                actualEntries += actualWeights[v].size();
+                bool differs = false;
+                for (const auto& [bone, weight] : expectedWeights[v]) {
+                    const auto it = actualWeights[v].find(bone);
+                    const float actualWeight = it == actualWeights[v].end() ? 0.0f : it->second;
+                    const float delta = std::abs(weight - actualWeight);
+                    maximumWeightDelta = std::max(maximumWeightDelta, delta);
+                    differs = differs || delta > kWeightTolerance;
+                }
+                for (const auto& [bone, weight] : actualWeights[v]) {
+                    if (expectedWeights[v].contains(bone)) continue;
+                    maximumWeightDelta = std::max(maximumWeightDelta, std::abs(weight));
+                    differs = differs || weight > kWeightTolerance;
+                }
+                if (differs) ++differingVertices;
+            }
+            const bool weightsOk = differingVertices == 0;
+            std::printf("  Weights: expected %zu weighted vertices / %zu entries; built %zu / %zu\n"
+                        "  Maximum per-bone weight delta: %.6f (tolerance %.4f); differing vertices: %zu: %s\n",
+                        expectedWeighted, expectedEntries, actualWeighted, actualEntries,
+                        maximumWeightDelta, kWeightTolerance, differingVertices, weightsOk ? "PASS" : "FAIL");
+            pass = pass && weightsOk;
+        } else {
+            std::printf("  Weight check: SKIPPED (vertex count mismatch)\n");
+            pass = false;
+        }
+
+        std::printf("  Shape result: %s\n", pass ? "PASS" : "FAIL");
+        return pass;
+    }
+
+    bool InspectBuiltSet(const char* label, const fs::path& file,
+                         const std::vector<const ubeconv::SliderBody*>& shapes, int variant) {
+        std::printf("\n========== %s ==========\n", label);
+        bool pass = true;
+        for (const auto* shape : shapes)
+            pass = InspectBuiltShape(label, file, *shape, variant) && pass;
+        std::printf("\n[%s result] %s (%zu target shapes checked)\n",
+                    label, pass ? "PASS" : "FAIL", shapes.size());
+        return pass;
     }
 
     void CompareBodyBases(const ubeconv::SliderBody& target, const ubeconv::SliderBody& reference) {
@@ -180,19 +309,24 @@ int SoftbodyAudit(int argc, char** argv) {
     PrintBody("Built body target shape", targetBody);
     PrintBody("Conversion-reference Softbody shape", referenceBody);
     CompareBodyBases(targetBody, referenceBody);
-    if (!built0.empty()) InspectBuiltBody("Built body weight 0", built0, targetBody, 0);
-    if (!built1.empty()) InspectBuiltBody("Built body weight 1", built1, targetBody, 1);
 
+    std::vector<ubeconv::SliderBody> auxiliaryBodies;
     std::printf("\n[Target auxiliary shapes]\n");
     for (const char* name : {"body_brs", "body_butt", "body_VaginaOut", "body_rigid"}) {
         const auto it = std::ranges::find(targetSet.shapes, std::string(name), &ubeconv::OspShape::name);
-        if (it == targetSet.shapes.end()) {
-            std::printf("  missing: %s\n", name);
-            continue;
-        }
-        const auto body = ubeconv::LoadSliderBody(roots, kTargetOsp, kTargetSet, name);
-        PrintBody(name, body);
+        if (it == targetSet.shapes.end())
+            throw std::runtime_error(std::string("target OSP is missing required auxiliary shape: ") + name);
+        auxiliaryBodies.push_back(ubeconv::LoadSliderBody(roots, kTargetOsp, kTargetSet, name));
+        PrintBody(name, auxiliaryBodies.back());
     }
+
+    std::vector<const ubeconv::SliderBody*> targetShapes{&targetBody};
+    for (const auto& body : auxiliaryBodies) targetShapes.push_back(&body);
+    bool builtOutputsOk = true;
+    if (!built0.empty()) builtOutputsOk = InspectBuiltSet("Built weight 0", built0, targetShapes, 0) && builtOutputsOk;
+    if (!built1.empty()) builtOutputsOk = InspectBuiltSet("Built weight 1", built1, targetShapes, 1) && builtOutputsOk;
+    if (built0.empty() && built1.empty())
+        std::printf("\n[Built output validation] No --built0/--built1 NIF supplied; output-shape validation not run.\n");
 
     std::printf("\n[Conversion-reference auxiliary shapes]\n");
     for (const char* name : {"Convert Reference - Head", "Convert Reference - Hands", "Convert Reference - Feet"}) {
@@ -207,6 +341,6 @@ int SoftbodyAudit(int argc, char** argv) {
 
     std::printf("\n[Audit complete]\n"
                 "  This command inspects the UBE-Necoco asset set only. It does not convert or overwrite any meshes.\n"
-                "  Use the results to verify shape topology, OSD loading, and skeleton data before enabling runtime conversion.\n");
-    return 0;
+                "  When built NIFs are supplied, it validates Softbody plus body_brs/body_butt/body_VaginaOut/body_rigid.\n");
+    return builtOutputsOk ? 0 : 3;
 }
