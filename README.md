@@ -193,6 +193,7 @@ Offline diagnostic and conversion CLI (`build\ubeconv-cli.exe`; the release arch
 
 ```bat
 ubeconv-cli inspect <nif|tri>
+ubeconv-cli softbody-audit --root "<CalienteTools>\\BodySlide"
 ubeconv-cli expressions <vanilla head.nif> <vanilla.tri> <ube head.nif> <ube.tri> <out dir> <brows.nif> <brows.tri> [<part.nif> <part.tri> ...]
 ubeconv-cli bones <nif> [max height]
 ubeconv-cli morphclip <nif> <tri> [value | <preset.xml> [weight]]
