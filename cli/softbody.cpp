@@ -58,10 +58,12 @@ namespace {
         }
         std::printf("\n[%s]\n  Shape: %s\n  NIF: %s\n  Vertices: %zu\n  Triangles: %zu\n"
                     "  Morph sliders: %zu\n  Skeleton bones: %zu\n  Weighted vertices: %zu\n"
-                    "  Weight entries: %zu\n  Neck seam vertices: %zu\n",
+                    "  Weight entries: %zu\n  Neck seam vertices: %zu\n  BodySlide default sliders: %zu\n",
                     label, body.shape.c_str(), ubeconv::PathText(body.nif).c_str(), body.base.size(),
                     body.tris.size(), body.sliders.size(), boneNames.size(), weightedVertices, weightEntries,
-                    body.neck.size());
+                    body.neck.size(), body.defaults.size());
+        for (const auto& [name, values] : body.defaults)
+            std::printf("    default: %s (_0 %.3f, _1 %.3f)\n", name.c_str(), values[0], values[1]);
         std::vector<std::string> sorted(boneNames.begin(), boneNames.end());
         std::ranges::sort(sorted);
         for (const auto& bone : sorted) std::printf("    bone: %s\n", bone.c_str());

@@ -28,7 +28,7 @@ The XML points to:
 - Output path: `Meshes\\!UBE\\Body`
 - Output stem: `femalebody_tangent`
 - 8 shapes: `Box001`, `Box002`, `Softbody`, `VirtualGround`, `body_VaginaOut`, `body_brs`, `body_butt`, `body_rigid`
-- 237 sliders and 621 OSD data entries, distributed as:
+- 237 sliders and 621 OSD data entries. The hidden `SkinnyMorph` slider has the BodySlide default `small=100`, `big=0` (effective `_0` default 1.0, `_1` default 0.0), which must be included when checking the built body. Distributed as:
   - `Softbody`: 237
   - `body_rigid`: 134
   - `body_brs`: 116
