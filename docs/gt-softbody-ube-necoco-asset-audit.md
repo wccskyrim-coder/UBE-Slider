@@ -57,7 +57,7 @@ The same OSP contains multiple target meshes, not merely one torso. Future conve
 - 271 sliders and 694 OSD data entries.
 - The `Softbody` and `body_*` shapes use the ShapeData folder `GT_Softbody (UBE-Necoco)`; the three `Convert Reference - Head/Hands/Feet` shapes use the conversion-reference folder's local OSD.
 
-This shape/data-folder split is important: the conversion reference combines source-side helper shapes with target Softbody body shapes and target morph data. The implementation must load each shape through its OSP `DataFolder` rules rather than assuming all OSD files live beside the reference NIF.
+This shape/data-folder split is important: the conversion reference combines the named `Convert Reference - Head/Hands/Feet` meshes with target Softbody body shapes and target morph data. The implementation must load each shape through its OSP `DataFolder` rules rather than assuming all OSD files live beside the reference NIF. Their exact geometric role must be measured from the NIF and OSD before assigning them a source/target meaning in code.
 
 ## Skeleton and physics evidence
 
@@ -67,7 +67,7 @@ The supplied target NIF reports the XML extra-data path:
 
 Its NIF string table includes the normal Skyrim skeleton plus Softbody-specific nodes, including (non-exhaustive): `CME Pelvis [Pelv]`, `Genitals`, `VaginaDeep*`, `NPC R/L PreButt`, `R_SoftButt*`, `L_SoftButt*`, `NPC LT/RT/LB/RB Anus*`, `Breast`, `Soft_L*`, `Soft_R*`, `SmpBrsGravity00`, `SmpBrsGravity01`, `HDT Belly`, and `NPC Belly`.
 
-The reference NIF also contains an extensive Softbody/CME/collision-related node set and the three named conversion-reference meshes. This is evidence that a generic 3BA/UBE bone list or the old breast-weight-folding rule cannot be applied blindly. Per-shape skin bone lists and transforms still need to be queried with nifly before the converter changes bone weights.
+The reference NIF also contains an extensive Softbody/CME/collision-related node set and the three named conversion-reference meshes. This is evidence that a generic 3BA/UBE bone list or the old breast-weight-folding rule cannot be applied blindly. The NIF string table exposes the referenced `softbodyFix.xml` path, but the XML file itself is not present in the uploaded `CalienteTools.7z` archive. Per-shape skin bone lists and transforms still need to be queried with nifly before the converter changes bone weights; the runtime XML and full GT Softbody mod files must also remain installed in the game.
 
 ## Assets deliberately not selected as the base-body profile
 
@@ -78,7 +78,7 @@ The reference NIF also contains an extensive Softbody/CME/collision-related node
 
 ## Pipeline implication
 
-The UBE-Necoco conversion reference is based on UBE, not an arbitrary 3BA or CBBE source. For an input 3BA outfit, the safe architecture is therefore:
+The package provides separate `Softbody Convert Reference` sets for BHUNP, CBBE, and UBE-Necoco. The selected `SoftbodyUBE.xml` explicitly points to the UBE-Necoco set, so the implementation must not feed an unnormalized 3BA mesh into it as though it were a 3BA reference. For a 3BA outfit, the planned pipeline is therefore:
 
 1. Preserve UBE-Slider's already-required 3BA -> UBE normalization as an input stage.
 2. Add a separate UBE -> GT Softbody UBE-Necoco stage using `SoftbodyUBE.xml` and `Softbody Convert Reference (UBE-Necoco).osp`.

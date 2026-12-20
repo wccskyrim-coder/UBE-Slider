@@ -152,7 +152,7 @@ int SoftbodyAudit(int argc, char** argv) {
         PrintBody(name, body);
     }
 
-    std::printf("\n[Source-side conversion reference shapes]\n");
+    std::printf("\n[Conversion-reference auxiliary shapes]\n");
     for (const char* name : {"Convert Reference - Head", "Convert Reference - Hands", "Convert Reference - Feet"}) {
         const auto it = std::ranges::find(referenceSet.shapes, std::string(name), &ubeconv::OspShape::name);
         if (it == referenceSet.shapes.end()) {
