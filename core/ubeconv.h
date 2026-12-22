@@ -212,6 +212,7 @@ struct SoftbodyAssets {
     std::vector<std::string> targetOnlySliders;  // should be empty; reported as an asset mismatch otherwise
     PointIndex targetIndex{std::vector<Vector3>{}};
     PointIndex referenceIndex{std::vector<Vector3>{}};
+    PointIndex bodyIndex{std::vector<Vector3>{}};  // Softbody main-skin vertices only; never blend aux-shape rigs
 };
 SliderBody MergeMorphSurfaces(const std::vector<const SliderBody*>& bodies);
 std::unique_ptr<SoftbodyAssets> LoadSoftbodyAssets(const std::vector<std::filesystem::path>& roots);
@@ -221,12 +222,14 @@ struct SoftbodyConvertOptions {
     std::filesystem::path builtBodyTri;   // BodySlide femalebody_tangent.tri with the target body morphs
     std::string bodyTriPath;              // final BODYTRI path relative to Data\meshes
     std::size_t k = 8;
-    float maxMorphDistance = 8.0f;        // do not project body morphs onto meshes far from the reference surface
+    float maxMorphDistance = 8.0f;
+    std::vector<std::string> sourceBodyBones;  // UBE body bones whose weights are replaced by GT Softbody weights        // do not project body morphs onto meshes far from the reference surface
 };
 struct SoftbodyConvertReport {
     std::vector<std::string> replacedBody;
     std::vector<std::string> addedBodyShapes;
     std::vector<std::string> morphedShapes;
+    std::vector<std::string> weightedShapes;
     std::size_t referenceOnlyMorphs = 0;
 };
 // Applies the GT Softbody profile to a mesh already converted to UBE by Convert(). The input TRI is preserved
@@ -247,7 +250,8 @@ struct ConvertOptions {
     // instead of the ShapeData torso when it has the same vertex count, so the neck seam matches the game body.
     std::filesystem::path builtTorso;
     bool weights = true;  // body bone weights of armor shapes taken from the UBE body (TransferWeights)
-    bool rigidBreasts = true;  // rigid armor: the breasts stop swinging (FoldBreastWeights)
+    bool rigidBreasts = true;  // detect rigid armor coverage
+    bool foldBreasts = true;   // fold UBE breast weights to Spine2; disabled by GT Softbody's dynamic rig
     // When not empty, armor shapes not named here are left out: the user's BodySlide build zapped them (a bra).
     std::vector<std::string> armorShapes;
     // When not empty, the nif the game shows for this armor (when inNif is its ShapeData). Armor shapes take the
