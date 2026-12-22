@@ -1,5 +1,7 @@
 #include "ArmorSelect.h"
 
+#include "AutoConvert.h"
+
 #include "Hook.h"
 #include "Logic.h"
 #include "Records.h"
@@ -122,22 +124,30 @@ namespace UBEComp::ArmorSelect {
 
         // Stages 2-4 for the slots the original call just filled with `armor`.
         void Redirect(RE::TESObjectARMO* armor, RE::BipedAnim* biped) {
+            const bool softbody = AutoConvert::SoftbodyTargeting();
             for (auto& obj : biped->objects) {
-                if (obj.item != armor || !obj.addon || !obj.part || Records::IsUbeAddon(obj.addon)) continue;
+                if (obj.item != armor || !obj.addon || !obj.part || (Records::IsUbeAddon(obj.addon) && !softbody)) continue;
                 const auto* source = AddonModel(obj.addon, obj.part);
                 if (!source) continue;
                 const auto normalized = Logic::NormalizeMeshPath(source->GetModel());
                 RE::TESModel* part = nullptr;
-                const auto exists = [](const std::string& p) { return p.starts_with("!ubegen\\") ? Generated(p).has_value() : Exists(p); };
-                switch (Logic::PickRedirect(normalized, exists)) {
-                    case Logic::Redirect::HandMade: part = ModelFor(source, "!UBE\\" + Logic::StripPgDups(normalized)); break;
-                    case Logic::Redirect::Generated:
-                        if (const auto file = Generated("!ubegen\\" + normalized)) part = ModelFor(source, *file);
-                        if (g_convert) g_convert(normalized, armor);  // once per session: rebuilt if the source changed
-                        break;
-                    case Logic::Redirect::None:
-                        if (!normalized.empty() && !normalized.starts_with("!ube")) LogUnconverted(normalized, armor);
-                        break;
+                // UBE-made addons are already on the UBE rig, but still need the GT Softbody skinning/morph overlay.
+                // Their source lives under !UBE and is intentionally not sent through the 3BA -> UBE stage again.
+                if (softbody && (Records::IsUbeAddon(obj.addon) || normalized.starts_with("!ube\\"))) {
+                    if (const auto file = Generated("!ubegen\\" + normalized)) part = ModelFor(source, *file);
+                    if (g_convert) g_convert(normalized, armor);
+                } else {
+                    const auto exists = [](const std::string& p) { return p.starts_with("!ubegen\\") ? Generated(p).has_value() : Exists(p); };
+                    switch (Logic::PickRedirect(normalized, exists)) {
+                        case Logic::Redirect::HandMade: part = ModelFor(source, "!UBE\\" + Logic::StripPgDups(normalized)); break;
+                        case Logic::Redirect::Generated:
+                            if (const auto file = Generated("!ubegen\\" + normalized)) part = ModelFor(source, *file);
+                            if (g_convert) g_convert(normalized, armor);  // once per session: rebuilt if the source changed
+                            break;
+                        case Logic::Redirect::None:
+                            if (!normalized.empty() && !normalized.starts_with("!ube")) LogUnconverted(normalized, armor);
+                            break;
+                    }
                 }
                 if (!part) continue;
                 // The addon's other slots (item = the addon) share the model pointer; a different one there makes
@@ -182,7 +192,17 @@ namespace UBEComp::ArmorSelect {
         // Rule 1: the UBE player wears the addon of its UBE race; NPCs see NpcVanillaFor; everything else is untouched.
         Swap SwapFor(RE::TESObjectARMO* armor, RE::TESObjectREFR* owner, RE::TESRace* race, bool female) {
             if (!armor || !owner || !race) return {};
-            if (owner == RE::PlayerCharacter::GetSingleton()) return State::IsUBE() ? Swap{Records::UbeFor(race), true} : Swap{};
+            if (owner == RE::PlayerCharacter::GetSingleton())
+                return State::IsUBE() ? Swap{Records::UbeFor(race), true} : Swap{};
+
+            if (female && AutoConvert::SoftbodyTargeting()) {
+                // All mapped female races (vanilla and [Races]/MorphRace custom mappings) use their own addon
+                // unless the actor is already on a UBE race that has no matching addon.
+                if (Records::UbeFor(race) || Records::VanillaFor(race)) {
+                    auto* fallback = NpcVanillaFor(armor, race);
+                    return {fallback ? fallback : race, true};
+                }
+            }
             return {NpcVanillaFor(armor, race), female};
         }
 
