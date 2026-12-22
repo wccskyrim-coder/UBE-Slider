@@ -858,26 +858,16 @@ namespace {
                                                    const std::vector<std::int32_t>& bodyKeepMap) {
         if (!bodyPresent) return {};
         auto shapes = ReadTri(path);
-        bool mainFound = false;
-        for (auto& shape : shapes) {
+        std::size_t mainCount = 0;
+        for (auto& shape : shapes)
             if (shape.name == "Softbody") shape.name = "BaseShape";
-            if (shape.name != "BaseShape") continue;
-            mainFound = true;
-
-            for (auto& morph : shape.morphs) {
-                SparseDiff remapped;
-                for (const auto& [oldVertex, delta] : morph.diff) {
-                    if (oldVertex >= bodyKeepMap.size())
-                        throw std::runtime_error("GT Softbody body TRI morph index exceeds the original body vertex count");
-                    const auto newVertex = bodyKeepMap[oldVertex];
-                    if (newVertex >= 0) remapped[static_cast<std::uint32_t>(newVertex)] = delta;
-                }
-                morph.diff = std::move(remapped);
-            }
-        }
-        if (!mainFound)
+            else if (shape.name == "BaseShape") ++mainCount;
+        if (mainCount != 1)
+            throw std::runtime_error("GT Softbody BodySlide TRI must contain exactly one Softbody body morph shape");
+        const bool hasBase = std::ranges::any_of(shapes, [](const TriShape& shape) { return shape.name == "BaseShape"; });
+        if (!hasBase)
             throw std::runtime_error("GT Softbody BodySlide TRI has no Softbody morph shape");
-        return shapes;
+        return RemapTriShapeVertices(shapes, "BaseShape", bodyKeepMap);
     }
 
 }  // namespace
