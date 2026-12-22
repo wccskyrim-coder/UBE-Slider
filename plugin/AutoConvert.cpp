@@ -43,6 +43,7 @@ namespace UBEComp::AutoConvert {
         // Worker thread only.
         bool g_prepared = false;
         std::unique_ptr<const ubeconv::Assets> g_assets;
+        std::unique_ptr<const ubeconv::SoftbodyAssets> g_softbodyAssets;
         Pipeline::ProjectIndex g_projects;
         std::vector<Logic::ManifestEntry> g_manifest;
         std::vector<Logic::ManifestEntry> g_prebuild;  // UBEComp.prebuild.manifest of ubeconv-cli prebuild; read only
@@ -205,6 +206,37 @@ namespace UBEComp::AutoConvert {
                                       (a.refIndex.Points().size() + a.ubeIndex.Points().size()) * sizeof(ubeconv::Vector3);
             logger::info("AutoConvert: conversion references loaded, about {} MB", bytes >> 20);
             g_assets = std::move(assets);
+
+            // GT Softbody is an optional second stage. Keep ordinary UBE conversion available when the
+            // UBE-Necoco reference template or built body outputs are not installed.
+            const auto softbodyTemplate = bodySlide / "RefTemplates" / "SoftbodyUBE.xml";
+            std::error_code softbodyEc;
+            if (fs::is_regular_file(softbodyTemplate, softbodyEc)) {
+                std::unique_ptr<ubeconv::SoftbodyAssets> softbody;
+                std::string softbodyError;
+                const bool loaded = Guarded([&] { softbody = ubeconv::LoadSoftbodyAssets({bodySlide}); }, softbodyError);
+                const auto bodyDir = MeshesDir() / "!UBE" / "Body";
+                const bool outputsReady =
+                    fs::is_regular_file(bodyDir / "femalebody_tangent_0.nif", softbodyEc) &&
+                    fs::is_regular_file(bodyDir / "femalebody_tangent_1.nif", softbodyEc) &&
+                    fs::is_regular_file(bodyDir / "femalebody_tangent.tri", softbodyEc);
+                if (loaded && outputsReady) {
+                    const std::size_t softbodyBytes =
+                        Bytes(softbody->body) + Bytes(softbody->referenceBody) +
+                        Bytes(softbody->targetSurface) + Bytes(softbody->referenceSurface);
+                    logger::info("AutoConvert: GT Softbody UBE-Necoco profile loaded ({} target sliders, {} reference sliders, about {} MB)",
+                                 softbody->targetSurface.sliders.size(), softbody->referenceSurface.sliders.size(),
+                                 softbodyBytes >> 20);
+                    g_softbodyAssets = std::move(softbody);
+                } else {
+                    logger::warn("AutoConvert: GT Softbody second stage is inactive: {}{}",
+                                 loaded ? "BodySlide-built femalebody_tangent_0/1.nif or .tri is missing" :
+                                          "profile load failed: " + softbodyError,
+                                 "; ordinary UBE conversion remains enabled");
+                    Notify("UBE Slider: GT Softbody profile not ready - using ordinary UBE conversion");
+                }
+            }
+
             IndexProjects(bodySlide);
             LoadManifest();
             CheckZeroed();
@@ -361,6 +393,7 @@ namespace UBEComp::AutoConvert {
             };
             env.writeMeshes = MeshesDir();
             env.assets = g_assets.get();
+            env.softbodyAssets = g_softbodyAssets.get();
             env.projects = &g_projects;
             env.convertUnknown = State::GetSettings().convertUnknown;
             const auto find = [&](const std::vector<Logic::ManifestEntry>& list) -> const Logic::ManifestEntry* {
