@@ -367,6 +367,10 @@ namespace {
     bool TransferSoftbodyWeights(nifly::NifFile& nif, nifly::NiShape* shape,
                                  const std::vector<Vector3>& verts, const SoftbodyAssets& assets,
                                  const SoftbodyConvertOptions& options) {
+        const auto shapeName = shape ? shape->name.get() : std::string{};
+        if (!shape || FindUniqueShape(nif, shapeName) != shape)
+            throw std::runtime_error("Softbody weight transfer requires a unique Shape name: " + shapeName);
+
         std::vector<std::string> oldBones;
         if (nif.GetShapeBoneList(shape, oldBones) == 0 || oldBones.empty() ||
             shape->GetNumVertices() != verts.size() || shape->GetNumVertices() > 0xFFFF ||
@@ -457,7 +461,6 @@ namespace {
             nif.SetShapeTransformSkinToBone(shape, b, skinToBone);
         }
 
-        const std::string shapeName = shape->name.get();
         const auto* skinVertices = nif.GetVertsForShape(shape);
         if (!skinVertices || skinVertices->size() != mixed.size())
             throw std::runtime_error("cannot access skin-space vertices after Softbody bone expansion: " + shapeName);
