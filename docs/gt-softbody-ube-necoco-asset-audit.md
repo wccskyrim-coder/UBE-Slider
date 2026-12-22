@@ -174,3 +174,63 @@ After rebuilding, the converter validates:
 - Every partition has consistent vertex, bone, weight, and mapping counts; local bone indices map into the Shape palette, partition bone counts stay within Skyrim SE's 80-bone partition limit, and triangle-to-partition assignments are valid.
 
 Unit tests cover duplicate-weight merging, tiny-weight pruning, four-influence truncation and normalization, invalid-number rejection, and invalid bone/weight data. These checks do not replace an in-game FSMP test, but they prevent structurally inconsistent skin data from being written.
+
+## Running the built-asset audit
+
+Build the CLI from the repository root with the same branch that is being tested. The Windows
+RelWithDebInfo build produces:
+
+```text
+build\\RelWithDebInfo\\ubeconv-cli.exe
+```
+
+Run the audit against the BodySlide roots that contain the selected GT Softbody UBE-Necoco
+project, the standard UBE body project, and the 3BA-to-UBE reference project. A root is the
+directory directly containing `SliderSets`, `ShapeData`, and (where applicable) `RefTemplates`;
+it is not the parent `CalienteTools` directory.
+
+PowerShell example (replace the paths with the actual mod staging directories):
+
+```powershell
+$cli = ".\\build\\RelWithDebInfo\\ubeconv-cli.exe"
+$gtBodySlide = "D:\\Mods\\GT Softbody UBE-Necoco\\CalienteTools\\BodySlide"
+$ubeBodySlide = "D:\\Mods\\UBE 2.0\\CalienteTools\\BodySlide"
+$conversionRefs = "D:\\Mods\\UBE Slider references\\CalienteTools\\BodySlide"
+$builtBody = "D:\\Skyrim\\Data\\meshes\\!UBE\\Body"
+
+& $cli softbody-audit `
+    --root $gtBodySlide `
+    --root $ubeBodySlide `
+    --root $conversionRefs `
+    --built0 "$builtBody\\femalebody_tangent_0.nif" `
+    --built1 "$builtBody\\femalebody_tangent_1.nif"
+
+if ($LASTEXITCODE -ne 0) {
+    throw "GT Softbody asset audit failed with exit code $LASTEXITCODE"
+}
+```
+
+If all selected projects and references are already present below one BodySlide directory,
+pass that directory once with `--root`. With split mod staging, pass every relevant BodySlide
+root; `Resolve` searches them in the order supplied. Put the root containing the intended
+GT Softbody UBE-Necoco files first when resolving the Softbody project paths.
+
+### Required pass conditions
+
+- The reference template resolves to `Softbody Convert Reference (UBE-Necoco).osp` and the
+  matching set name.
+- UBE torso and GT Softbody `Softbody` have the same vertex count and indexed triangle
+  topology. This is a hard safety requirement: Stage 1's body cut map is index-based.
+- For both built weight variants, `Softbody` and all four auxiliary target Shapes
+  (`body_brs`, `body_butt`, `body_VaginaOut`, `body_rigid`) have the expected vertex
+  positions, topology, bones, and per-vertex weights.
+- The audit ends with `[Audit complete]` and returns exit code 0.
+
+Exit code 3 means at least one supplied built Shape did not match the OSP/OSD-derived target
+expectations. Exit code 4 means the standard UBE torso and GT Softbody main Shape cannot safely
+share the index-based body cut. Other non-zero exits indicate an invocation or asset-loading
+error. Do not proceed to representative outfit conversion until the relevant audit checks pass.
+
+This command validates the built NIF geometry and skinning against the BodySlide source data.
+It does not validate the generated body `.tri`, SMP XML runtime loading, or in-game physics;
+those remain separate checks.
