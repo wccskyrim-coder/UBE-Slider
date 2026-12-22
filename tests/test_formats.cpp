@@ -94,3 +94,39 @@ TEST(Tri_RoundTripWithinQuantisation) {
     in.read(reinterpret_cast<char*>(&tail), 2);
     CHECK(tail == 0);
 }
+
+TEST(MergeTriShapes_ReplacesOverlappingMorphsAndPreservesOthers) {
+    const std::vector<TriShape> base{
+        {"Armor", {{"Breasts", {{{0, Vector3(1, 0, 0)}}}}, {"OldOnly", {{{1, 0, Vector3(0, 1, 0)}}}}}},
+        {"BaseShape", {{"Breasts", {{{0, Vector3(9, 0, 0)}}}}}}
+    };
+    const std::vector<TriShape> overlay{
+        {"Armor", {{"Breasts", {{{0, Vector3(0, 2, 0)}}}}, {"Boobs Squeeze", {{{2, Vector3(0, 0, 3)}}}}}},
+        {"BaseShape", {{"Breasts", {{{0, Vector3(0, 0, 4)}}}}}}
+    };
+    const auto merged = MergeTriShapes(base, overlay, {"BaseShape"});
+    CHECK(merged.size() == 2);
+    CHECK(merged[0].morphs.size() == 3);
+    CHECK_NEAR(merged[0].morphs[0].diff.at(0).y, 2.0f, 1e-6f);
+    CHECK_NEAR(merged[0].morphs[1].diff.at(1).y, 1.0f, 1e-6f);
+    CHECK_NEAR(merged[0].morphs[2].diff.at(2).z, 3.0f, 1e-6f);
+    CHECK(merged[1].morphs.size() == 1);
+    CHECK_NEAR(merged[1].morphs[0].diff.at(0).z, 4.0f, 1e-6f);
+}
+
+TEST(MergeTriShapes_AppendsNewShapesAndRejectsDuplicateBaseShapes) {
+    const std::vector<TriShape> base{{"Armor", {{"A", {{{0, Vector3(1, 0, 0)}}}}}}};
+    const std::vector<TriShape> overlay{{"Hands", {{"B", {{{0, Vector3(0, 1, 0)}}}}}}};
+    const auto merged = MergeTriShapes(base, overlay);
+    CHECK(merged.size() == 2);
+    CHECK(merged[1].name == "Hands");
+    CHECK(merged[1].morphs.front().name == "B");
+
+    bool threw = false;
+    try {
+        (void)MergeTriShapes({{"Armor", {}}, {"Armor", {}}}, {});
+    } catch (const std::runtime_error&) {
+        threw = true;
+    }
+    CHECK(threw);
+}
