@@ -43,7 +43,7 @@ namespace {
         }
         return out;
     }
-    void AddPhysicsXml(nifly::NifFile& nif, nifly::NiObjectNET* obj, const std::string& path) {
+    void AddPhysicsXml(nifly::NifFile& nif, nifly::NiAVObject* obj, const std::string& path) {
         auto extra = std::make_unique<nifly::NiStringExtraData>();
         extra->name.get() = "HDT Skinned Mesh Physics Object";
         extra->stringData.get() = path;
