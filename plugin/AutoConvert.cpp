@@ -38,6 +38,7 @@ namespace UBEComp::AutoConvert {
         std::unordered_set<std::string> g_keys;  // project keys queued this session
         std::unordered_map<std::string, std::unordered_set<RE::FormID>> g_wearers;  // project key -> armors that showed it
         std::atomic_bool g_off = false;
+        std::atomic_bool g_softbodyRequested = false;
         fs::path g_data;  // Data folder; set before the worker starts
 
         // Worker thread only.
@@ -531,10 +532,24 @@ namespace UBEComp::AutoConvert {
             return;
         }
         g_data = fs::current_path() / "Data";
+        const auto bodySlide = g_data / "CalienteTools" / "BodySlide";
+        const auto builtBody = g_data / "meshes" / "!UBE" / "Body";
+        std::error_code ec;
+        const bool softbodyReady =
+            fs::is_regular_file(bodySlide / "RefTemplates" / "SoftbodyUBE.xml", ec) &&
+            fs::is_regular_file(bodySlide / "SliderSets" / "GT_Softbody (UBE-Necoco).osp", ec) &&
+            fs::is_regular_file(bodySlide / "SliderSets" / "Softbody Convert Reference (UBE-Necoco).osp", ec) &&
+            fs::is_regular_file(builtBody / "femalebody_tangent_0.nif", ec) &&
+            fs::is_regular_file(builtBody / "femalebody_tangent_1.nif", ec) &&
+            fs::is_regular_file(builtBody / "femalebody_tangent.tri", ec);
+        g_softbodyRequested = softbodyReady;
+        logger::info("AutoConvert: GT Softbody NPC/player mesh targeting {}", softbodyReady ? "available" : "not configured");
         PrepareSlots();
         std::thread(Run).detach();
         // Last: if anything above throws, ArmorSelect runs without a callback (main.cpp catches).
         ArmorSelect::SetConvertCallback(Request);
         logger::info("AutoConvert: worker started, data folder {}", PathText(g_data));
     }
+
+    bool SoftbodyTargeting() { return g_softbodyRequested.load(); }
 }
