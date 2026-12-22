@@ -705,7 +705,6 @@ namespace {
                 throw std::runtime_error("weighted source bone has no Skin-to-Bone transform: " +
                                          shapeName + " / " + oldBones[b]);
             globalToBone[oldBones[b]] = skinToBone.ComposeTransforms(globalToSkin);
-            usedBones.insert(oldBones[b]);
 
             for (const auto& [vertex, weight] : weights)
                 if (vertex < own.size() && weight > 0.0f)
