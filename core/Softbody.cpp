@@ -420,6 +420,29 @@ namespace {
         return out;
     }
 
+    TriShape SoftbodyBodyMorphsFor(nifly::NifFile& nif, nifly::NiShape* shape,
+                                   const SoftbodyAssets& assets, const SoftbodyConvertOptions& options) {
+        const auto verts = GlobalVerts(nif, shape);
+        std::vector<std::vector<PointIndex::Hit>> hits(verts.size());
+        for (std::size_t i = 0; i < verts.size(); ++i) {
+            if (assets.bodyIndex.NearestDistance(verts[i]) <= options.maxMorphDistance)
+                hits[i] = assets.bodyIndex.Query(verts[i], options.k);
+        }
+
+        TriShape out{shape->name.get(), {}};
+        for (const auto& [name, diff] : assets.body.sliders) {
+            TriMorph morph{name, {}};
+            for (std::uint32_t i = 0; i < hits.size(); ++i) {
+                if (hits[i].empty()) continue;
+                const auto delta = Blend(hits[i], diff);
+                if (delta.length() > 1e-5f)
+                    morph.diff[i] = OffsetToSkin(nif, shape, delta);
+            }
+            if (!morph.diff.empty()) out.morphs.push_back(std::move(morph));
+        }
+        return out;
+    }
+
     std::vector<TriShape> ReadBuiltBodyMorphs(const std::filesystem::path& path, bool bodyPresent) {
         if (!bodyPresent) return {};
         auto shapes = ReadTri(path);
@@ -430,6 +453,7 @@ namespace {
         }
         if (!mainFound)
             throw std::runtime_error("GT Softbody BodySlide TRI has no Softbody morph shape");
+        std::erase_if(shapes, [](const TriShape& shape) { return shape.name == "BaseShape"; });
         return shapes;
     }
 }  // namespace
@@ -458,8 +482,13 @@ SoftbodyConvertReport ConvertSoftbody(const SoftbodyAssets& assets,
     report.referenceOnlyMorphs = assets.referenceOnlySliders.size();
 
     if (bodyPresent) {
-        ReplaceShapeFromBody(nif, builtBody, "Softbody", "BaseShape", bodySlots, true);
-        report.replacedBody.push_back("BaseShape");
+        // Stage 1 may have cut body vertices away underneath armor. Replacing BaseShape with the full
+        // BodySlide body would put those vertices back and cause clipping. Keep Stage 1's cut topology,
+        // retarget its weights to the GT Softbody rig, and project target body morphs onto its surviving vertices.
+        const auto bodyVerts = GlobalVerts(nif, oldBody);
+        if (!TransferSoftbodyWeights(nif, oldBody, bodyVerts, assets, options, false))
+            throw std::runtime_error("cannot retarget the converted BaseShape to the GT Softbody skeleton");
+        report.replacedBody.push_back("BaseShape weights");
 
         for (const auto* sourceName : kSoftbodyExtraShapes) {
             // Keep every auxiliary Shape's GT Softbody skin-instance class and exact partition layout.
@@ -477,8 +506,17 @@ SoftbodyConvertReport ConvertSoftbody(const SoftbodyAssets& assets,
     std::vector<TriShape> transferred;
     for (auto* shape : nif.GetShapes()) {
         const auto name = shape->name.get();
-        if (name == "BaseShape" ||
-            std::ranges::find(kSoftbodyExtraShapes, name) != kSoftbodyExtraShapes.end())
+        if (name == "BaseShape") {
+            if (bodyPresent) {
+                auto bodyMorphs = SoftbodyBodyMorphsFor(nif, shape, assets, options);
+                if (!bodyMorphs.morphs.empty()) {
+                    report.morphedShapes.push_back(name);
+                    transferred.push_back(std::move(bodyMorphs));
+                }
+            }
+            continue;
+        }
+        if (std::ranges::find(kSoftbodyExtraShapes, name) != kSoftbodyExtraShapes.end())
             continue;
         const auto kind = ClassifyShape(nif, shape);
         if (kind != PartKind::Armor && kind != PartKind::Hands && kind != PartKind::Feet) continue;
@@ -496,7 +534,7 @@ SoftbodyConvertReport ConvertSoftbody(const SoftbodyAssets& assets,
     auto bodyMorphs = ReadBuiltBodyMorphs(options.builtBodyTri, bodyPresent);
     std::vector<std::string> replaceShapes;
     if (bodyPresent) {
-        replaceShapes = {"BaseShape", "body_brs", "body_butt", "body_VaginaOut", "body_rigid"};
+        replaceShapes = {"body_brs", "body_butt", "body_VaginaOut", "body_rigid"};
     }
     auto mergedTri = MergeTriShapes(existingTri, bodyMorphs, replaceShapes);
     mergedTri = MergeTriShapes(mergedTri, transferred);
