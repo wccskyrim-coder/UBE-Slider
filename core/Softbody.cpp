@@ -315,24 +315,6 @@ namespace {
         nif.UpdateSkinPartitions(shape);
     }
 
-    bool SameTriangleTopology(const std::vector<nifly::Triangle>& a,
-                              const std::vector<nifly::Triangle>& b) {
-        if (a.size() != b.size()) return false;
-        using Key = std::array<std::uint32_t, 3>;
-        const auto makeKeys = [](const std::vector<nifly::Triangle>& tris) {
-            std::vector<Key> keys;
-            keys.reserve(tris.size());
-            for (const auto& tri : tris) {
-                Key key{tri.p1, tri.p2, tri.p3};
-                std::ranges::sort(key);
-                keys.push_back(key);
-            }
-            std::ranges::sort(keys);
-            return keys;
-        };
-        return makeKeys(a) == makeKeys(b);
-    }
-
     std::vector<std::int32_t> IdentityKeepMap(std::size_t count) {
         std::vector<std::int32_t> keep(count);
         for (std::size_t i = 0; i < count; ++i) keep[i] = static_cast<std::int32_t>(i);
@@ -766,7 +748,15 @@ namespace {
 
         // Target body bones use GT Softbody bind transforms. Garment-only bones retain their original
         // Global-to-Bone transform and are converted back to this Shape's Skin coordinate system.
-        nif.SetShapeBoneList(shape, newBones);
+        std::vector<int> boneBlockIds;
+        boneBlockIds.reserve(newBones.size());
+        for (const auto& name : newBones) {
+            auto* node = nif.FindBlockByName<nifly::NiNode>(name);
+            if (!node)
+                throw std::runtime_error("garment NIF is missing required target bone node: " + name);
+            boneBlockIds.push_back(static_cast<int>(nif.GetBlockID(node)));
+        }
+        nif.SetShapeBoneIDList(shape, boneBlockIds);
         for (std::uint32_t b = 0; b < newBones.size(); ++b) {
             const auto& name = newBones[b];
             nifly::MatTransform globalBind;
