@@ -528,6 +528,9 @@ namespace {
 
         TriShape out{shape->name.get(), {}};
         for (const auto& [name, diff] : assets.referenceSurface.sliders) {
+            // This hidden reference slider maps the Softbody template into standard UBE space for FigureTable
+            // construction. It is not a garment morph and must never be emitted into an armor TRI.
+            if (name == "Soft To DefaultUBE") continue;
             TriMorph morph{name, {}};
             for (std::uint32_t i = 0; i < hits.size(); ++i) {
                 if (hits[i].empty()) continue;
