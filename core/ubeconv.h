@@ -216,6 +216,28 @@ struct SoftbodyAssets {
 SliderBody MergeMorphSurfaces(const std::vector<const SliderBody*>& bodies);
 std::unique_ptr<SoftbodyAssets> LoadSoftbodyAssets(const std::vector<std::filesystem::path>& roots);
 
+struct SoftbodyConvertOptions {
+    std::filesystem::path builtBody;      // BodySlide femalebody_tangent_0/1.nif for this weight variant
+    std::filesystem::path builtBodyTri;   // BodySlide femalebody_tangent.tri with the target body morphs
+    std::string bodyTriPath;              // final BODYTRI path relative to Data\meshes
+    std::size_t k = 8;
+    float maxMorphDistance = 8.0f;        // do not project body morphs onto meshes far from the reference surface
+};
+struct SoftbodyConvertReport {
+    std::vector<std::string> replacedBody;
+    std::vector<std::string> addedBodyShapes;
+    std::vector<std::string> morphedShapes;
+    std::size_t referenceOnlyMorphs = 0;
+};
+// Applies the GT Softbody profile to a mesh already converted to UBE by Convert(). The input TRI is preserved
+// except where GT Softbody provides a replacement for the same body shape or same-named garment morph.
+SoftbodyConvertReport ConvertSoftbody(const SoftbodyAssets& assets,
+                                      const std::filesystem::path& inNif,
+                                      const std::filesystem::path& inTri,
+                                      const std::filesystem::path& outNif,
+                                      const std::filesystem::path& outTri,
+                                      const SoftbodyConvertOptions& options);
+
 struct ConvertOptions {
     std::size_t k = 8;
     // UBE body vertices farther than this from the converted 3BA body, beyond the full reference's distance, are cut away
