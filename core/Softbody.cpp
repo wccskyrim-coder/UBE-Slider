@@ -269,51 +269,13 @@ namespace {
         nif.DeleteShape(old);
     }
 
-    struct BodySlots {
-        std::vector<std::uint16_t> ids;
-        std::uint16_t main = 32;
-    };
-
-    BodySlots ReadBodySlots(nifly::NifFile& nif, nifly::NiShape* shape) {
-        BodySlots slots;
-        if (!shape) return slots;
-        nifly::NiVector<nifly::BSDismemberSkinInstance::PartitionInfo> info;
-        std::vector<int> triParts;
-        if (!nif.GetShapePartitions(shape, info, triParts) || info.size() == 0) return slots;
-        std::vector<std::size_t> counts(info.size());
-        for (const int part : triParts)
-            if (part >= 0 && static_cast<std::size_t>(part) < counts.size())
-                ++counts[static_cast<std::size_t>(part)];
-        for (const auto& part : info) slots.ids.push_back(part.partID);
-        if (!slots.ids.empty()) {
-            const auto largest = std::ranges::max_element(counts);
-            if (largest != counts.end()) slots.main = slots.ids[static_cast<std::size_t>(largest - counts.begin())];
-        }
-        return slots;
-    }
-
-    void AdoptBodySlots(nifly::NifFile& nif, nifly::NiShape* shape, const BodySlots& bodySlots) {
-        nifly::NiVector<nifly::BSDismemberSkinInstance::PartitionInfo> info;
-        std::vector<int> triParts;
-        if (!nif.GetShapePartitions(shape, info, triParts)) return;
-        std::vector<std::uint16_t> slots;
-        for (const auto& part : info) slots.push_back(part.partID);
-        const auto adopted = AdoptPartitionSlots(slots, bodySlots.ids, bodySlots.main);
-        if (adopted == slots) return;
-        for (std::size_t i = 0; i < info.size(); ++i) info[i].partID = adopted[i];
-        nif.SetShapePartitions(shape, info, triParts);
-        nif.UpdateSkinPartitions(shape);
-    }
-
     void ReplaceShapeFromBody(nifly::NifFile& destination, nifly::NifFile& source,
-                              const std::string& sourceName, const std::string& destinationName,
-                              const BodySlots& bodySlots, bool adoptSlots) {
+                              const std::string& sourceName, const std::string& destinationName) {
         auto* from = FindUniqueShape(source, sourceName);
         auto* existing = FindUniqueShape(destination, destinationName, false);
         auto* cloned = destination.CloneShape(from, destinationName, &source);
         if (!cloned) throw std::runtime_error("failed to clone GT Softbody Shape: " + sourceName);
         if (existing) TakePlace(destination, cloned, existing);
-        if (adoptSlots) AdoptBodySlots(destination, cloned, bodySlots);
     }
 
     void CopyPhysicsXmlReference(nifly::NifFile& destination, nifly::NifFile& source) {
@@ -532,21 +494,20 @@ namespace {
             const float distance = assets.bodyIndex.NearestDistance(verts[i]);
             if (distance > kWeightFollowFar) {
                 mixed[i] = own[i];
-                continue;
-            }
-
-            std::map<std::string, float> blend;
-            for (const auto& hit : assets.bodyIndex.Query(verts[i], options.k)) {
-                if (hit.index >= assets.body.weights.size()) continue;
-                for (const auto& [boneIndex, weight] : assets.body.weights[hit.index]) {
-                    if (boneIndex < assets.body.bones.size())
-                        blend[assets.body.bones[boneIndex]] += hit.weight * weight;
+            } else {
+                std::map<std::string, float> blend;
+                for (const auto& hit : assets.bodyIndex.Query(verts[i], options.k)) {
+                    if (hit.index >= assets.body.weights.size()) continue;
+                    for (const auto& [boneIndex, weight] : assets.body.weights[hit.index]) {
+                        if (boneIndex < assets.body.bones.size())
+                            blend[assets.body.bones[boneIndex]] += hit.weight * weight;
+                    }
                 }
+                const float follow = std::clamp((kWeightFollowFar - distance) /
+                                                    (kWeightFollowFar - kWeightFollowNear),
+                                                0.0f, 1.0f);
+                mixed[i] = MixWeights(own[i], BoneWeights(blend.begin(), blend.end()), follow, isBody);
             }
-            const float follow = std::clamp((kWeightFollowFar - distance) /
-                                                (kWeightFollowFar - kWeightFollowNear),
-                                            0.0f, 1.0f);
-            mixed[i] = MixWeights(own[i], BoneWeights(blend.begin(), blend.end()), follow, isBody);
             if (rigidBreasts) mixed[i] = FoldSoftbodyBreasts(mixed[i]);
             for (const auto& [bone, weight] : mixed[i])
                 if (weight > 1e-4f) usedBones.insert(bone);
@@ -704,7 +665,6 @@ SoftbodyConvertReport ConvertSoftbody(const SoftbodyAssets& assets,
 
     auto* oldBody = FindUniqueShape(nif, "BaseShape", false);
     const bool bodyPresent = oldBody != nullptr;
-    BodySlots bodySlots = ReadBodySlots(nif, oldBody);
     if (!bodyPresent) ImportSoftbodySkeleton(nif, builtBody);
 
     SoftbodyConvertReport report;
@@ -727,7 +687,7 @@ SoftbodyConvertReport ConvertSoftbody(const SoftbodyAssets& assets,
         for (const auto* sourceName : kSoftbodyExtraShapes) {
             // Keep every auxiliary Shape's GT Softbody skin-instance class and exact partition layout.
             // In particular, SetShapePartitions may upgrade a plain NiSkinInstance to BSDismemberSkinInstance.
-            ReplaceShapeFromBody(nif, builtBody, sourceName, sourceName, bodySlots, false);
+            ReplaceShapeFromBody(nif, builtBody, sourceName, sourceName);
             report.addedBodyShapes.push_back(sourceName);
         }
     }
