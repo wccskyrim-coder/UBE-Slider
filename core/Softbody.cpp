@@ -276,7 +276,7 @@ namespace {
         if (!shape) return slots;
         nifly::NiVector<nifly::BSDismemberSkinInstance::PartitionInfo> info;
         std::vector<int> triParts;
-        if (!nif.GetShapePartitions(shape, info, triParts) || info.empty()) return slots;
+        if (!nif.GetShapePartitions(shape, info, triParts) || info.size() == 0) return slots;
         std::vector<std::size_t> counts(info.size());
         for (const int part : triParts)
             if (part >= 0 && static_cast<std::size_t>(part) < counts.size())
