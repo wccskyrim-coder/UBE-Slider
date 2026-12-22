@@ -189,6 +189,28 @@ struct Assets {
 };
 std::unique_ptr<Assets> LoadAssets(const std::vector<std::filesystem::path>& roots);
 
+ 
+// ---- GT Softbody UBE-Necoco conversion profile (stage after 3BA -> UBE) ----
+// The reference template deliberately combines target Softbody body/auxiliary shapes with
+// separate Head/Hands/Feet reference surfaces. MorphSurface concatenates only positions, normals,
+// and OSD deltas: its bone lists/weights are intentionally empty because the merged cloud is for
+// spatial morph transfer, not skinning.
+struct SoftbodyAssets {
+    SliderBody body;  // GT_Softbody (UBE-Necoco) / Softbody
+    SliderBody referenceBody;  // Softbody Convert Reference / Softbody
+    std::map<std::string, SliderBody> auxiliary;  // body_brs, body_butt, body_VaginaOut, body_rigid
+    std::map<std::string, SliderBody> referenceAuxiliary;  // corresponding reference-side shapes
+    std::map<std::string, SliderBody> referenceParts;  // Convert Reference - Head/Hands/Feet
+    SliderBody targetSurface;  // body + four target auxiliaries, for target-space queries
+    SliderBody referenceSurface;  // all eight OSP reference surfaces, for morph transfer
+    std::vector<std::string> referenceOnlySliders;  // includes reference-only extras such as Boobs Squeeze
+    std::vector<std::string> targetOnlySliders;  // should be empty; reported as an asset mismatch otherwise
+    PointIndex targetIndex{std::vector<Vector3>{}};
+    PointIndex referenceIndex{std::vector<Vector3>{}};
+};
+SliderBody MergeMorphSurfaces(const std::vector<const SliderBody*>& bodies);
+std::unique_ptr<SoftbodyAssets> LoadSoftbodyAssets(const std::vector<std::filesystem::path>& roots);
+
 struct ConvertOptions {
     std::size_t k = 8;
     // UBE body vertices farther than this from the converted 3BA body, beyond the full reference's distance, are cut away
