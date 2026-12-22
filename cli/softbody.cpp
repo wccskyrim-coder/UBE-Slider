@@ -304,40 +304,39 @@ int SoftbodyAudit(int argc, char** argv) {
             throw std::runtime_error("SoftbodyUBE.xml does not point to the expected UBE-Necoco conversion reference");
     }
 
-    const auto targetBody = ubeconv::LoadSliderBody(roots, kTargetOsp, kTargetSet, kBodyShape);
-    const auto referenceBody = ubeconv::LoadSliderBody(roots, kReferenceOsp, kReferenceSet, kBodyShape);
-    PrintBody("Built body target shape", targetBody);
-    PrintBody("Conversion-reference Softbody shape", referenceBody);
-    CompareBodyBases(targetBody, referenceBody);
+    const auto profile = ubeconv::LoadSoftbodyAssets(roots);
+    PrintBody("Built body target shape", profile->body);
+    PrintBody("Conversion-reference Softbody shape", profile->referenceBody);
+    CompareBodyBases(profile->body, profile->referenceBody);
 
-    std::vector<ubeconv::SliderBody> auxiliaryBodies;
     std::printf("\n[Target auxiliary shapes]\n");
-    for (const char* name : {"body_brs", "body_butt", "body_VaginaOut", "body_rigid"}) {
-        const auto it = std::ranges::find(targetSet.shapes, std::string(name), &ubeconv::OspShape::name);
-        if (it == targetSet.shapes.end())
-            throw std::runtime_error(std::string("target OSP is missing required auxiliary shape: ") + name);
-        auxiliaryBodies.push_back(ubeconv::LoadSliderBody(roots, kTargetOsp, kTargetSet, name));
-        PrintBody(name, auxiliaryBodies.back());
-    }
+    for (const auto& [name, body] : profile->auxiliary) PrintBody(name.c_str(), body);
 
-    std::vector<const ubeconv::SliderBody*> targetShapes{&targetBody};
-    for (const auto& body : auxiliaryBodies) targetShapes.push_back(&body);
+    std::printf("\n[Reference auxiliary shapes]\n");
+    for (const auto& [name, body] : profile->referenceAuxiliary) PrintBody(name.c_str(), body);
+
+    std::printf("\n[Conversion-only reference parts]\n");
+    for (const auto& [name, body] : profile->referenceParts) PrintBody(name.c_str(), body);
+
+    std::printf("\n[Morph surface profile]\n"
+                "  Target surface: %zu vertices, %zu sliders\n"
+                "  Reference surface: %zu vertices, %zu sliders\n"
+                "  Reference-only sliders: %zu\n",
+                profile->targetSurface.base.size(), profile->targetSurface.sliders.size(),
+                profile->referenceSurface.base.size(), profile->referenceSurface.sliders.size(),
+                profile->referenceOnlySliders.size());
+    for (const auto& name : profile->referenceOnlySliders)
+        std::printf("    reference-only: %s\n", name.c_str());
+    for (const auto& name : profile->targetOnlySliders)
+        std::printf("    target-only: %s (profile loader will reject this mismatch)\n", name.c_str());
+
+    std::vector<const ubeconv::SliderBody*> targetShapes{&profile->body};
+    for (const auto& [name, body] : profile->auxiliary) targetShapes.push_back(&body);
     bool builtOutputsOk = true;
     if (!built0.empty()) builtOutputsOk = InspectBuiltSet("Built weight 0", built0, targetShapes, 0) && builtOutputsOk;
     if (!built1.empty()) builtOutputsOk = InspectBuiltSet("Built weight 1", built1, targetShapes, 1) && builtOutputsOk;
     if (built0.empty() && built1.empty())
         std::printf("\n[Built output validation] No --built0/--built1 NIF supplied; output-shape validation not run.\n");
-
-    std::printf("\n[Conversion-reference auxiliary shapes]\n");
-    for (const char* name : {"Convert Reference - Head", "Convert Reference - Hands", "Convert Reference - Feet"}) {
-        const auto it = std::ranges::find(referenceSet.shapes, std::string(name), &ubeconv::OspShape::name);
-        if (it == referenceSet.shapes.end()) {
-            std::printf("  missing: %s\n", name);
-            continue;
-        }
-        const auto body = ubeconv::LoadSliderBody(roots, kReferenceOsp, kReferenceSet, name);
-        PrintBody(name, body);
-    }
 
     std::printf("\n[Audit complete]\n"
                 "  This command inspects the UBE-Necoco asset set only. It does not convert or overwrite any meshes.\n"
