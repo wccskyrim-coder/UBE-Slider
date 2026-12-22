@@ -338,6 +338,10 @@ namespace UBEComp::Records {
         return it != g_vanilla.end() ? it->second : nullptr;
     }
 
+    bool IsUbeRace(const RE::TESRace* race) {
+        return race && g_ubeRaces.contains(race);
+    }
+
     bool IsUbeAddon(const RE::TESObjectARMA* addon) {
         if (!addon) return false;
         if (g_ubeRaces.contains(addon->race)) return true;
