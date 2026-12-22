@@ -224,6 +224,7 @@ struct SoftbodyConvertOptions {
     std::size_t k = 8;
     float maxMorphDistance = 8.0f;        // do not project body morphs onto meshes far from the reference surface
     std::vector<std::string> sourceBodyBones;  // UBE body bones whose weights are replaced by GT Softbody weights
+    std::vector<std::int32_t> bodyKeepMap;  // UBE torso old-index -> post-cut index; -1 means removed
     std::vector<std::string> rigidArmorShapes;  // exact rigid-cover result from Stage 1, when available
     bool rigidArmorDetectionComplete = false;   // false for already-UBE meshes; Stage 2 then detects rigid plates
 };
@@ -253,6 +254,7 @@ struct ConvertOptions {
     // The user's built UBE torso for this weight variant (e.g. meshes\!UBE\Body\femalebody_tangent_1.nif). Spliced
     // instead of the ShapeData torso when it has the same vertex count, so the neck seam matches the game body.
     std::filesystem::path builtTorso;
+    std::string builtTorsoShape;  // explicit source Shape name in builtTorso (e.g. GT Softbody "Softbody")
     bool weights = true;  // body bone weights of armor shapes taken from the UBE body (TransferWeights)
     bool rigidBreasts = true;  // detect rigid armor coverage
     bool foldBreasts = true;   // fold UBE breast weights to Spine2; disabled by GT Softbody's dynamic rig
@@ -273,6 +275,8 @@ struct ConvertReport {
     std::vector<std::string> material;      // armor shapes whose material came from ConvertOptions::materialSource
     float breastCover = 0.0f;               // share of the body copy's breast vertices under rigid shapes
     float refSign = 1.0f;
+    // Old UBE torso vertex index -> post-cut vertex index (-1 means removed), from the exact body cut used in SpliceBody.
+    std::vector<std::int32_t> bodyKeepMap;
 };
 ConvertReport Convert(const Assets& assets, const std::filesystem::path& inNif, const std::filesystem::path& outNif,
                       const std::filesystem::path& outTri, const ConvertOptions& options);
