@@ -224,6 +224,8 @@ struct SoftbodyConvertOptions {
     std::size_t k = 8;
     float maxMorphDistance = 8.0f;        // do not project body morphs onto meshes far from the reference surface
     std::vector<std::string> sourceBodyBones;  // UBE body bones whose weights are replaced by GT Softbody weights
+    std::vector<std::string> rigidArmorShapes;  // exact rigid-cover result from Stage 1, when available
+    bool rigidArmorDetectionComplete = false;   // false for already-UBE meshes; Stage 2 then detects rigid plates
 };
 // GT Softbody body bones may be added to clothing; existing non-body garment bones keep their original bind transforms.
 struct SoftbodyConvertReport {
@@ -231,6 +233,7 @@ struct SoftbodyConvertReport {
     std::vector<std::string> addedBodyShapes;
     std::vector<std::string> morphedShapes;
     std::vector<std::string> weightedShapes;
+    std::vector<std::string> rigidShapes;
     std::size_t referenceOnlyMorphs = 0;
 };
 // Applies the GT Softbody profile to a mesh already converted to UBE by Convert(). The input TRI is preserved
