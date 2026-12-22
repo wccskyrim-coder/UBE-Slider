@@ -394,6 +394,235 @@ namespace {
         }
     }
 
+    bool IsSoftbodyBreastBone(const std::string& bone) {
+        return IsBreastBone(bone) || bone.starts_with("Soft_L") || bone.starts_with("Soft_R") ||
+               bone.starts_with("SmpBrsGravity");
+    }
+
+    std::vector<Vector3> SurfaceSamples(const std::vector<Vector3>& verts,
+                                        const std::vector<nifly::Triangle>& tris) {
+        std::vector<Vector3> out = verts;
+        out.reserve(verts.size() + tris.size() * 4);
+        for (const auto& tri : tris) {
+            if (tri.p1 >= verts.size() || tri.p2 >= verts.size() || tri.p3 >= verts.size()) continue;
+            const auto& a = verts[tri.p1];
+            const auto& b = verts[tri.p2];
+            const auto& c = verts[tri.p3];
+            out.push_back((a + b) * 0.5f);
+            out.push_back((b + c) * 0.5f);
+            out.push_back((c + a) * 0.5f);
+            out.push_back((a + b + c) / 3.0f);
+        }
+        return out;
+    }
+
+    BoneWeights FoldSoftbodyBreasts(const BoneWeights& input) {
+        std::map<std::string, float> folded;
+        float breast = 0.0f;
+        for (const auto& [bone, weight] : input) {
+            if (IsSoftbodyBreastBone(bone)) breast += weight;
+            else folded[bone] += weight;
+        }
+        if (breast <= 0.0f) return input;
+        folded[kBreastTarget] += breast;
+
+        BoneWeights out;
+        for (const auto& [bone, weight] : folded)
+            if (weight > 1e-4f) out.emplace_back(bone, weight);
+        std::ranges::stable_sort(out, [](const auto& a, const auto& b) { return a.second > b.second; });
+        if (out.size() > 4) out.resize(4);
+        float total = 0.0f;
+        for (const auto& [bone, weight] : out) total += weight;
+        if (total > 1e-6f)
+            for (auto& [bone, weight] : out) weight /= total;
+        return out;
+    }
+
+    std::set<std::string> DetectRigidArmorShapes(nifly::NifFile& nif, const SoftbodyAssets& assets) {
+        std::vector<std::uint32_t> breastVertices;
+        for (std::uint32_t i = 0; i < assets.body.weights.size() && i < assets.body.base.size(); ++i) {
+            float breastWeight = 0.0f;
+            for (const auto& [bone, weight] : assets.body.weights[i])
+                if (bone < assets.body.bones.size() && IsSoftbodyBreastBone(assets.body.bones[bone]))
+                    breastWeight += weight;
+            if (breastWeight >= kBreastCore) breastVertices.push_back(i);
+        }
+        if (breastVertices.empty()) return {};
+
+        std::vector<bool> covered(breastVertices.size(), false);
+        std::set<std::string> candidates;
+        for (auto* shape : nif.GetShapes()) {
+            if (!shape || shape->GetNumVertices() == 0 || (shape->flags & kHiddenFlag) ||
+                ClassifyShape(nif, shape) != PartKind::Armor)
+                continue;
+
+            std::vector<std::string> bones;
+            std::string texture;
+            if (nif.GetShapeBoneList(shape, bones) == 0 || bones.empty() ||
+                nif.GetTextureSlot(shape, texture, 0) == false || texture.empty() ||
+                std::ranges::any_of(bones, IsSoftbodyBreastBone))
+                continue;
+
+            const auto verts = GlobalVerts(nif, shape);
+            std::vector<nifly::Triangle> tris;
+            shape->GetTriangles(tris);
+            const PointIndex plate(SurfaceSamples(verts, tris));
+            std::size_t here = 0;
+            for (std::size_t i = 0; i < breastVertices.size(); ++i) {
+                const auto bodyVertex = breastVertices[i];
+                if (bodyVertex < assets.body.base.size() &&
+                    plate.NearestDistance(assets.body.base[bodyVertex]) <= kRigidCoverDistance) {
+                    covered[i] = true;
+                    ++here;
+                }
+            }
+            if (here * 10 >= breastVertices.size())
+                candidates.insert(shape->name.get());
+        }
+
+        const auto coverCount = static_cast<std::size_t>(std::ranges::count(covered, true));
+        const float coverRatio = static_cast<float>(coverCount) / static_cast<float>(breastVertices.size());
+        return coverRatio >= kRigidCoverShare ? candidates : std::set<std::string>{};
+    }
+
+    bool TransferSoftbodyWeights(nifly::NifFile& nif, nifly::NiShape* shape,
+                                 const std::vector<Vector3>& verts, const SoftbodyAssets& assets,
+                                 const SoftbodyConvertOptions& options, bool rigidBreasts) {
+        const auto shapeName = shape ? shape->name.get() : std::string{};
+        if (!shape || FindUniqueShape(nif, shapeName) != shape)
+            throw std::runtime_error("Softbody weight transfer requires a unique Shape name: " + shapeName);
+
+        std::vector<std::string> oldBones;
+        if (nif.GetShapeBoneList(shape, oldBones) == 0 || oldBones.empty() ||
+            shape->GetNumVertices() != verts.size() || shape->GetNumVertices() > 0xFFFF ||
+            assets.body.bones.empty() || assets.body.weights.size() != assets.body.base.size())
+            return false;
+
+        std::vector<BoneWeights> own(verts.size());
+        std::unordered_map<std::string, nifly::MatTransform> globalToBone;
+        nifly::MatTransform globalToSkin;
+        if (!nif.CalcShapeTransformGlobalToSkin(shape, globalToSkin))
+            throw std::runtime_error("cannot calculate Global-to-Skin transform for Softbody garment: " + shapeName);
+
+        std::set<std::string> usedBones;
+        for (std::uint32_t b = 0; b < oldBones.size(); ++b) {
+            std::unordered_map<std::uint16_t, float> weights;
+            nif.GetShapeBoneWeights(shape, b, weights);
+            if (weights.empty()) continue;
+
+            nifly::MatTransform skinToBone;
+            if (!nif.GetShapeTransformSkinToBone(shape, b, skinToBone))
+                throw std::runtime_error("weighted source bone has no Skin-to-Bone transform: " +
+                                         shapeName + " / " + oldBones[b]);
+            globalToBone[oldBones[b]] = skinToBone.ComposeTransforms(globalToSkin);
+            usedBones.insert(oldBones[b]);
+
+            for (const auto& [vertex, weight] : weights)
+                if (vertex < own.size() && weight > 0.0f)
+                    own[vertex].emplace_back(oldBones[b], weight);
+        }
+        if (usedBones.empty()) return false;
+
+        std::set<std::string> bodyBoneSet(options.sourceBodyBones.begin(), options.sourceBodyBones.end());
+        bodyBoneSet.insert(assets.body.bones.begin(), assets.body.bones.end());
+        const auto isBody = [&](const std::string& bone) { return bodyBoneSet.contains(bone); };
+
+        std::vector<BoneWeights> mixed(verts.size());
+        for (std::size_t i = 0; i < verts.size(); ++i) {
+            const float distance = assets.bodyIndex.NearestDistance(verts[i]);
+            if (distance > kWeightFollowFar) {
+                mixed[i] = own[i];
+                continue;
+            }
+
+            std::map<std::string, float> blend;
+            for (const auto& hit : assets.bodyIndex.Query(verts[i], options.k)) {
+                if (hit.index >= assets.body.weights.size()) continue;
+                for (const auto& [boneIndex, weight] : assets.body.weights[hit.index]) {
+                    if (boneIndex < assets.body.bones.size())
+                        blend[assets.body.bones[boneIndex]] += hit.weight * weight;
+                }
+            }
+            const float follow = std::clamp((kWeightFollowFar - distance) /
+                                                (kWeightFollowFar - kWeightFollowNear),
+                                            0.0f, 1.0f);
+            mixed[i] = MixWeights(own[i], BoneWeights(blend.begin(), blend.end()), follow, isBody);
+            if (rigidBreasts) mixed[i] = FoldSoftbodyBreasts(mixed[i]);
+            for (const auto& [bone, weight] : mixed[i])
+                if (weight > 1e-4f) usedBones.insert(bone);
+        }
+
+        if (usedBones.size() > 256)
+            throw std::runtime_error("Softbody garment requires more than 256 skin bones: " + shapeName);
+        std::vector<std::string> newBones(usedBones.begin(), usedBones.end());
+        std::map<std::string, std::uint16_t> boneIds;
+        for (std::size_t i = 0; i < newBones.size(); ++i)
+            boneIds.emplace(newBones[i], static_cast<std::uint16_t>(i));
+
+        // Target body bones use GT Softbody bind transforms. Garment-only bones retain their original
+        // Global-to-Bone transform and are converted back to this Shape's Skin coordinate system.
+        nif.SetShapeBoneList(shape, newBones);
+        for (std::uint32_t b = 0; b < newBones.size(); ++b) {
+            const auto& name = newBones[b];
+            nifly::MatTransform globalBind;
+            const auto target = std::ranges::find(assets.body.bones, name);
+            if (target != assets.body.bones.end()) {
+                const auto index = static_cast<std::size_t>(target - assets.body.bones.begin());
+                if (index >= assets.body.globalToBone.size())
+                    throw std::runtime_error("GT Softbody body is missing a bind transform for bone: " + name);
+                globalBind = assets.body.globalToBone[index];
+            } else if (const auto it = globalToBone.find(name); it != globalToBone.end()) {
+                globalBind = it->second;
+            } else {
+                throw std::runtime_error("no bind transform is available for garment bone: " + name);
+            }
+            const auto skinToBone = globalBind.ComposeTransforms(globalToSkin.InverseTransform());
+            nif.SetShapeTransformSkinToBone(shape, b, skinToBone);
+        }
+
+        const auto* skinVertices = nif.GetVertsForShape(shape);
+        if (!skinVertices || skinVertices->size() != mixed.size())
+            throw std::runtime_error("cannot access skin-space vertices after Softbody bone expansion: " + shapeName);
+
+        std::vector<std::unordered_map<std::uint16_t, float>> perBone(newBones.size());
+        for (std::size_t i = 0; i < mixed.size(); ++i) {
+            std::vector<std::uint8_t> ids;
+            std::vector<float> values;
+            for (const auto& [bone, weight] : mixed[i]) {
+                const auto found = boneIds.find(bone);
+                if (found == boneIds.end()) continue;
+                ids.push_back(static_cast<std::uint8_t>(found->second));
+                values.push_back(weight);
+                if (weight > 0.0f) perBone[found->second][static_cast<std::uint16_t>(i)] = weight;
+            }
+            if (shape->HasType<nifly::BSTriShape>())
+                nif.SetShapeVertWeights(shapeName, static_cast<std::uint16_t>(i), ids, values);
+        }
+
+        if (!shape->HasType<nifly::BSTriShape>()) {
+            for (std::uint32_t b = 0; b < newBones.size(); ++b)
+                nif.SetShapeBoneWeights(shapeName, b, perBone[b]);
+        }
+
+        for (std::uint32_t b = 0; b < newBones.size(); ++b) {
+            nifly::MatTransform skinToBone;
+            if (!nif.GetShapeTransformSkinToBone(shape, b, skinToBone))
+                throw std::runtime_error("rewritten bone has no Skin-to-Bone transform: " + shapeName + " / " + newBones[b]);
+            nifly::BoundingSphere bounds;
+            if (!perBone[b].empty()) {
+                for (const auto& [vertex, weight] : perBone[b])
+                    bounds.center += skinToBone.ApplyTransform((*skinVertices)[vertex]);
+                bounds.center /= static_cast<float>(perBone[b].size());
+                for (const auto& [vertex, weight] : perBone[b])
+                    bounds.radius = std::max(bounds.radius,
+                        bounds.center.DistanceTo(skinToBone.ApplyTransform((*skinVertices)[vertex])));
+            }
+            nif.SetShapeBoneBounds(shapeName, b, bounds);
+        }
+        nif.UpdateSkinPartitions(shape);
+        return true;
+    }
+
     TriShape SoftbodyMorphsFor(nifly::NifFile& nif, nifly::NiShape* shape,
                                const SoftbodyAssets& assets, const SoftbodyConvertOptions& options) {
         const auto verts = GlobalVerts(nif, shape);
@@ -480,6 +709,10 @@ SoftbodyConvertReport ConvertSoftbody(const SoftbodyAssets& assets,
 
     SoftbodyConvertReport report;
     report.referenceOnlyMorphs = assets.referenceOnlySliders.size();
+    const auto rigidShapes = options.rigidArmorDetectionComplete
+        ? std::set<std::string>(options.rigidArmorShapes.begin(), options.rigidArmorShapes.end())
+        : DetectRigidArmorShapes(nif, assets);
+    report.rigidShapes.assign(rigidShapes.begin(), rigidShapes.end());
 
     if (bodyPresent) {
         // Stage 1 may have cut body vertices away underneath armor. Replacing BaseShape with the full
@@ -521,8 +754,10 @@ SoftbodyConvertReport ConvertSoftbody(const SoftbodyAssets& assets,
         const auto kind = ClassifyShape(nif, shape);
         if (kind != PartKind::Armor && kind != PartKind::Hands && kind != PartKind::Feet) continue;
         if (shape->GetNumVertices() == 0 || (shape->flags & kHiddenFlag)) continue;
-        if (kind == PartKind::Armor && TransferSoftbodyWeights(nif, shape, GlobalVerts(nif, shape), assets, options))
+        if (kind == PartKind::Armor && TransferSoftbodyWeights(
+                nif, shape, GlobalVerts(nif, shape), assets, options, rigidShapes.contains(name))) {
             report.weightedShapes.push_back(name);
+        }
         auto morphs = SoftbodyMorphsFor(nif, shape, assets, options);
         if (!morphs.morphs.empty()) {
             report.morphedShapes.push_back(name);
