@@ -231,6 +231,36 @@ namespace {
         return pass;
     }
 
+    bool CheckUbeBodyTopology(const std::vector<fs::path>& roots, const ubeconv::SoftbodyAssets& softbody) {
+        std::printf("\n[UBE torso / GT Softbody index-space compatibility]\n");
+        try {
+            const auto ube = ubeconv::LoadAssets(roots);
+            const auto sameVertices = ube->torso.base.size() == softbody.body.base.size();
+            const auto sameTriangles = TriangleKeys(ube->torso.tris) == TriangleKeys(softbody.body.tris);
+            float maximum = 0.0f;
+            if (sameVertices) {
+                for (std::size_t i = 0; i < ube->torso.base.size(); ++i)
+                    maximum = std::max(maximum, ube->torso.base[i].DistanceTo(softbody.body.base[i]));
+            }
+            std::printf("  UBE torso: %zu vertices, %zu triangles\n",
+                        ube->torso.base.size(), ube->torso.tris.size());
+            std::printf("  GT Softbody: %zu vertices, %zu triangles\n",
+                        softbody.body.base.size(), softbody.body.tris.size());
+            std::printf("  Same vertex count: %s\n", sameVertices ? "yes" : "NO");
+            std::printf("  Same indexed triangle topology: %s\n", sameTriangles ? "yes" : "NO");
+            if (sameVertices)
+                std::printf("  Maximum same-index base-position delta: %.6f (informational; topology is the required index contract)\n",
+                            maximum);
+            const bool pass = sameVertices && sameTriangles;
+            std::printf("  Body cut-map compatibility: %s\n",
+                        pass ? "PASS" : "FAIL - GT Softbody cannot safely reuse UBE cut vertex indices");
+            return pass;
+        } catch (const std::exception& ex) {
+            std::printf("  Cannot load the standard 3BA-to-UBE assets required for comparison: %s\n", ex.what());
+            return false;
+        }
+    }
+
     void CompareBodyBases(const ubeconv::SliderBody& target, const ubeconv::SliderBody& reference) {
         std::printf("\n[Target body / reference-body comparison]\n");
         if (target.base.size() != reference.base.size()) {
@@ -305,6 +335,7 @@ int SoftbodyAudit(int argc, char** argv) {
     }
 
     const auto profile = ubeconv::LoadSoftbodyAssets(roots);
+    const bool ubeBodyTopologyOk = CheckUbeBodyTopology(roots, *profile);
     PrintBody("Built body target shape", profile->body);
     PrintBody("Conversion-reference Softbody shape", profile->referenceBody);
     CompareBodyBases(profile->body, profile->referenceBody);
@@ -341,5 +372,5 @@ int SoftbodyAudit(int argc, char** argv) {
     std::printf("\n[Audit complete]\n"
                 "  This command inspects the UBE-Necoco asset set only. It does not convert or overwrite any meshes.\n"
                 "  When built NIFs are supplied, it validates Softbody plus body_brs/body_butt/body_VaginaOut/body_rigid.\n");
-    return builtOutputsOk ? 0 : 3;
+    return !builtOutputsOk ? 3 : (ubeBodyTopologyOk ? 0 : 4);
 }
