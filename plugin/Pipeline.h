@@ -34,6 +34,7 @@ namespace UBEComp::Pipeline {
         std::function<std::vector<std::string>(const std::filesystem::path& relDir)> list;
         std::filesystem::path writeMeshes;  // outputs go below (...\meshes)
         const ubeconv::Assets* assets = nullptr;
+        const ubeconv::SoftbodyAssets* softbodyAssets = nullptr;  // optional GT Softbody stage after the UBE stage
         const ProjectIndex* projects = nullptr;
         bool convertUnknown = false;
     };
