@@ -375,6 +375,25 @@ namespace {
     }
 
 
+    void ImportSoftbodySkeleton(nifly::NifFile& destination, nifly::NifFile& source) {
+        auto* sourceShape = FindUniqueShape(source, "Softbody");
+        // CloneShape brings the source shape's entire referenced bone-node hierarchy into the
+        // destination. Deleting only the temporary geometry leaves those nodes attached to Scene Root.
+        auto* temporary = destination.CloneShape(sourceShape, "__GT_Softbody_SkeletonImport", &source);
+        if (!temporary)
+            throw std::runtime_error("failed to import GT Softbody skeleton hierarchy into bodyless outfit");
+        destination.DeleteShape(temporary);
+
+        std::vector<std::string> sourceBones;
+        if (source.GetShapeBoneList(sourceShape, sourceBones) == 0 || sourceBones.empty())
+            throw std::runtime_error("GT Softbody main Shape has no usable skeleton bone list");
+
+        for (const auto& bone : sourceBones) {
+            if (!destination.FindBlockByName<nifly::NiNode>(bone))
+                throw std::runtime_error("GT Softbody skeleton import is missing bone node: " + bone);
+        }
+    }
+
     TriShape SoftbodyMorphsFor(nifly::NifFile& nif, nifly::NiShape* shape,
                                const SoftbodyAssets& assets, const SoftbodyConvertOptions& options) {
         const auto verts = GlobalVerts(nif, shape);
