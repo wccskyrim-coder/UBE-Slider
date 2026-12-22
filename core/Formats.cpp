@@ -227,6 +227,46 @@ std::vector<TriShape> ReadTri(const std::filesystem::path& file) {
     return shapes;
 }
 
+std::vector<TriShape> MergeTriShapes(const std::vector<TriShape>& base, const std::vector<TriShape>& overlay,
+                                     const std::vector<std::string>& replaceShapes) {
+    std::vector<TriShape> out = base;
+    std::unordered_map<std::string, std::size_t> shapeIndex;
+    for (std::size_t i = 0; i < out.size(); ++i) {
+        if (!shapeIndex.emplace(out[i].name, i).second)
+            throw std::runtime_error("duplicate shape in base TRI: " + out[i].name);
+    }
+
+    const auto replace = [&](const std::string& shape) {
+        return std::ranges::find(replaceShapes, shape) != replaceShapes.end();
+    };
+    for (const auto& incoming : overlay) {
+        const auto [it, inserted] = shapeIndex.emplace(incoming.name, out.size());
+        if (inserted) {
+            out.push_back(incoming);
+            continue;
+        }
+
+        auto& target = out[it->second];
+        if (replace(incoming.name)) {
+            target.morphs = incoming.morphs;
+            continue;
+        }
+
+        std::unordered_map<std::string, std::size_t> morphIndex;
+        for (std::size_t m = 0; m < target.morphs.size(); ++m) {
+            if (!morphIndex.emplace(target.morphs[m].name, m).second)
+                throw std::runtime_error("duplicate morph in base TRI shape '" + target.name + "': " +
+                                         target.morphs[m].name);
+        }
+        for (const auto& morph : incoming.morphs) {
+            const auto [m, newMorph] = morphIndex.emplace(morph.name, target.morphs.size());
+            if (newMorph) target.morphs.push_back(morph);
+            else target.morphs[m->second] = morph;
+        }
+    }
+    return out;
+}
+
 namespace {
     // FRTRI003 header after the magic: these int32 counts, then 16 reserved bytes.
     enum FaceHeader { kVerts, kTris, kQuads, kUnknown2, kUnknown3, kUVs, kFlags, kMorphs, kModifiers, kModVerts, kFaceHeaderInts };
