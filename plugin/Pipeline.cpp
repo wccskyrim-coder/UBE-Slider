@@ -362,6 +362,8 @@ namespace UBEComp::Pipeline {
                 softbodyOptions.sourceBodyBones = env.assets->ube.bones;
                 softbodyOptions.sourceBodyBones.insert(softbodyOptions.sourceBodyBones.end(),
                                                        env.assets->ref.bones.begin(), env.assets->ref.bones.end());
+                softbodyOptions.rigidArmorShapes = r.report.rigid;
+                softbodyOptions.rigidArmorDetectionComplete = !alreadyUbe;
                 ubeconv::SoftbodyConvertReport softbodyReport;
                 if (!Guarded([&] {
                         softbodyReport = ubeconv::ConvertSoftbody(*env.softbodyAssets, stage1Mesh, stage1Tri,
@@ -383,10 +385,10 @@ namespace UBEComp::Pipeline {
                     r.detail += std::string("GT Softbody temporary output promotion failed: ") + ex.what();
                     return r;
                 }
-                r.detail += std::format("GT Softbody: body replaced {}, auxiliaries {}, garments weighted {}, garments morphed {}, reference-only sliders {}; ",
+                r.detail += std::format("GT Softbody: body retargeted {}, auxiliaries {}, garments weighted {}, garments morphed {}, rigid armor shapes {}, reference-only sliders {}; ",
                     softbodyReport.replacedBody.size(), softbodyReport.addedBodyShapes.size(),
                     softbodyReport.weightedShapes.size(), softbodyReport.morphedShapes.size(),
-                    softbodyReport.referenceOnlyMorphs);
+                    softbodyReport.rigidShapes.size(), softbodyReport.referenceOnlyMorphs);
             }
         }
         try {
