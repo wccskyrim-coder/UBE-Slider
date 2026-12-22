@@ -579,7 +579,9 @@ SoftbodyConvertReport ConvertSoftbody(const SoftbodyAssets& assets,
         report.replacedBody.push_back("BaseShape");
 
         for (const auto* sourceName : kSoftbodyExtraShapes) {
-            ReplaceShapeFromBody(nif, builtBody, sourceName, sourceName, bodySlots, true);
+            // Keep every auxiliary Shape's GT Softbody skin-instance class and exact partition layout.
+            // In particular, SetShapePartitions may upgrade a plain NiSkinInstance to BSDismemberSkinInstance.
+            ReplaceShapeFromBody(nif, builtBody, sourceName, sourceName, bodySlots, false);
             report.addedBodyShapes.push_back(sourceName);
         }
     }
