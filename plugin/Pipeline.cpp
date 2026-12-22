@@ -18,6 +18,17 @@ namespace UBEComp::Pipeline {
             return static_cast<std::uint64_t>(fs::last_write_time(p).time_since_epoch().count());
         }
 
+        std::uint64_t Fingerprint(std::initializer_list<std::uint64_t> values) {
+            std::uint64_t hash = 1469598103934665603ULL;
+            for (const auto value : values) {
+                for (unsigned i = 0; i < 8; ++i) {
+                    hash ^= static_cast<std::uint8_t>(value >> (i * 8));
+                    hash *= 1099511628211ULL;
+                }
+            }
+            return hash;
+        }
+
         // The shapes of a nif; empty if missing or unreadable.
         std::vector<Logic::ShapeInfo> Shapes(const fs::path& file) {
             std::vector<Logic::ShapeInfo> shapes;
@@ -149,12 +160,44 @@ namespace UBEComp::Pipeline {
         r.entry = {outs->meshes.front(), PathText(project ? project->rel : gameRel), fs::file_size(source), Mtime(source),
                    Logic::kConverterVersion, false};
         // From ShapeData the material comes from the game mesh, which a patcher (PGPatcher TruePBR) may have changed; a
-        // rebuild in BodySlide changes it too, and with it the zapped shapes.
+        // rebuild in BodySlide changes it too, and with it the zapped shapes. The optional Softbody stage also folds
+        // its two built body variants and body TRI into this manifest fingerprint.
         fs::path material;
         if (project && !game.empty()) {
             material = game;
             r.entry.materialSize = fs::file_size(game);
             r.entry.materialMtime = Mtime(game);
+        }
+        std::array<fs::path, 2> softbodyBuiltBodies{};
+        fs::path softbodyBuiltTri;
+        if (env.softbodyAssets) {
+            for (const int variant : {0, 1}) {
+                softbodyBuiltBodies[variant] = env.resolve(fs::path("meshes") / "!UBE" / "Body" /
+                    ("femalebody_tangent_" + std::to_string(variant) + ".nif"));
+                if (softbodyBuiltBodies[variant].empty() || !fs::is_regular_file(softbodyBuiltBodies[variant])) {
+                    r.outcome = Outcome::Failed;
+                    r.detail += "GT Softbody BodySlide output is missing for weight variant " + std::to_string(variant);
+                    return r;
+                }
+            }
+            softbodyBuiltTri = env.resolve(fs::path("meshes") / "!UBE" / "Body" / "femalebody_tangent.tri");
+            if (softbodyBuiltTri.empty() || !fs::is_regular_file(softbodyBuiltTri)) {
+                r.outcome = Outcome::Failed;
+                r.detail += "GT Softbody BodySlide body TRI is missing";
+                return r;
+            }
+            // Track both built weight variants and the BodySlide TRI in the manifest fingerprint. A body rebuild must
+            // invalidate every armor output even when the armor's ShapeData and game material did not change.
+            const auto baseSize = r.entry.materialSize;
+            const auto baseMtime = r.entry.materialMtime;
+            const auto size0 = fs::file_size(softbodyBuiltBodies[0]);
+            const auto size1 = fs::file_size(softbodyBuiltBodies[1]);
+            const auto triSize = fs::file_size(softbodyBuiltTri);
+            const auto mtime0 = Mtime(softbodyBuiltBodies[0]);
+            const auto mtime1 = Mtime(softbodyBuiltBodies[1]);
+            const auto triMtime = Mtime(softbodyBuiltTri);
+            r.entry.materialSize = Fingerprint({baseSize, size0, size1, triSize});
+            r.entry.materialMtime = Fingerprint({baseMtime, mtime0, mtime1, triMtime});
         }
         const bool outputsThere = std::ranges::all_of(outs->meshes, [&](const std::string& m) { return There(env, m); });
         std::vector<const Logic::ManifestEntry*> usable;
@@ -218,8 +261,14 @@ namespace UBEComp::Pipeline {
         const auto triRel = Logic::StampedName(outs->tri, stamp);
         const auto tri = env.writeMeshes / fs::path(triRel);
         const auto removeTemps = [&] {
-            for (const auto& f : files) fs::remove(Tmp(env.writeMeshes / fs::path(f)), ec);
-            fs::remove(Tmp(tri), ec);
+            for (const auto& f : files) {
+                const auto stage1 = Tmp(env.writeMeshes / fs::path(f));
+                fs::remove(stage1, ec);
+                fs::remove(Tmp(stage1), ec);
+            }
+            const auto stage1Tri = Tmp(tri);
+            fs::remove(stage1Tri, ec);
+            fs::remove(Tmp(stage1Tri), ec);
         };
         fs::create_directories(tri.parent_path(), ec);
         // One conversion per weight variant: the spliced torso is the user's built one of that weight, so the neck seam
@@ -228,15 +277,51 @@ namespace UBEComp::Pipeline {
             ubeconv::ConvertOptions options;
             options.bodyTriPath = triRel;
             const int variant = outs->meshes[i].ends_with("_0.nif") ? 0 : 1;
-            options.builtTorso = env.resolve(fs::path("meshes") / "!UBE" / "Body" / ("femalebody_tangent_" + std::to_string(variant) + ".nif"));
+            options.builtTorso = env.resolve(fs::path("meshes") / "!UBE" / "Body" /
+                ("femalebody_tangent_" + std::to_string(variant) + ".nif"));
             options.armorShapes = built;
             options.materialSource = material;
-            if (!Guarded([&] { r.report = ubeconv::Convert(*env.assets, source, Tmp(env.writeMeshes / fs::path(files[i])), Tmp(tri), options); },
+            options.foldBreasts = env.softbodyAssets == nullptr;
+
+            const auto finalMesh = env.writeMeshes / fs::path(files[i]);
+            const auto stage1Mesh = Tmp(finalMesh);
+            const auto stage1Tri = Tmp(tri);
+            if (!Guarded([&] { r.report = ubeconv::Convert(*env.assets, source, stage1Mesh, stage1Tri, options); },
                          error)) {
                 removeTemps();
                 r.outcome = Outcome::Failed;
                 r.detail += error;
                 return r;
+            }
+
+            if (env.softbodyAssets) {
+                const auto stage2Mesh = Tmp(stage1Mesh);
+                const auto stage2Tri = Tmp(stage1Tri);
+                ubeconv::SoftbodyConvertOptions softbodyOptions;
+                softbodyOptions.builtBody = softbodyBuiltBodies[variant];
+                softbodyOptions.builtBodyTri = softbodyBuiltTri;
+                softbodyOptions.bodyTriPath = triRel;
+                softbodyOptions.sourceBodyBones = env.assets->ube.bones;
+                softbodyOptions.sourceBodyBones.insert(softbodyOptions.sourceBodyBones.end(),
+                                                       env.assets->ref.bones.begin(), env.assets->ref.bones.end());
+                ubeconv::SoftbodyConvertReport softbodyReport;
+                if (!Guarded([&] {
+                        softbodyReport = ubeconv::ConvertSoftbody(*env.softbodyAssets, stage1Mesh, stage1Tri,
+                                                                   stage2Mesh, stage2Tri, softbodyOptions);
+                    }, error)) {
+                    removeTemps();
+                    r.outcome = Outcome::Failed;
+                    r.detail += "GT Softbody stage failed: " + error;
+                    return r;
+                }
+                fs::remove(stage1Mesh, ec);
+                fs::remove(stage1Tri, ec);
+                fs::rename(stage2Mesh, stage1Mesh);
+                fs::rename(stage2Tri, stage1Tri);
+                r.detail += std::format("GT Softbody: body replaced {}, auxiliaries {}, garments weighted {}, garments morphed {}, reference-only sliders {}; ",
+                    softbodyReport.replacedBody.size(), softbodyReport.addedBodyShapes.size(),
+                    softbodyReport.weightedShapes.size(), softbodyReport.morphedShapes.size(),
+                    softbodyReport.referenceOnlyMorphs);
             }
         }
         try {
