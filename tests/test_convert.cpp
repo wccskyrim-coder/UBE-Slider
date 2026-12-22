@@ -644,3 +644,58 @@ TEST(FoldSoftbodyBreastWeights_LeavesNonBreastWeightsUntouched) {
     const auto folded = FoldSoftbodyBreastWeights(input);
     CHECK(folded == input);
 }
+
+
+TEST(NormalizeSoftbodyBoneWeights_PrunesTinyMergesAndCapsFourInfluences) {
+    const auto normalized = NormalizeSoftbodyBoneWeights({
+        {"NPC Spine2 [Spn2]", 0.40f},
+        {"Soft_L101", 0.30f},
+        {"Soft_L101", 0.10f},
+        {"NPC Pelvis [Pelv]", 0.20f},
+        {"Soft_R101", 0.15f},
+        {"Skirt", 0.10f},
+        {"Tiny", 0.00001f},
+    });
+    CHECK(normalized.size() == 4);
+    auto weightOf = [&](const std::string& bone) {
+        for (const auto& [name, weight] : normalized)
+            if (name == bone) return weight;
+        return 0.0f;
+    };
+    CHECK_NEAR(weightOf("NPC Spine2 [Spn2]"), 0.40f / 1.15f, 1e-5f);
+    CHECK_NEAR(weightOf("Soft_L101"), 0.40f / 1.15f, 1e-5f);
+    CHECK_NEAR(weightOf("NPC Pelvis [Pelv]"), 0.20f / 1.15f, 1e-5f);
+    CHECK_NEAR(weightOf("Soft_R101"), 0.15f / 1.15f, 1e-5f);
+    CHECK_NEAR(weightOf("Skirt"), 0.0f, 1e-6f);
+    CHECK_NEAR(weightOf("Tiny"), 0.0f, 1e-6f);
+    float sum = 0.0f;
+    for (const auto& [name, weight] : normalized) sum += weight;
+    CHECK_NEAR(sum, 1.0f, 1e-5f);
+}
+
+TEST(ValidateSoftbodyBoneWeights_AcceptsValidFourInfluenceData) {
+    const std::vector<std::string> bones{"NPC Spine2 [Spn2]", "Soft_L101", "NPC Pelvis [Pelv]", "Skirt"};
+    const std::vector<BoneWeights> weights{
+        {{"NPC Spine2 [Spn2]", 0.40f}, {"Soft_L101", 0.30f},
+         {"NPC Pelvis [Pelv]", 0.20f}, {"Skirt", 0.10f}},
+        {},
+    };
+    CHECK(ValidateSoftbodyBoneWeights(bones, weights).empty());
+}
+
+TEST(ValidateSoftbodyBoneWeights_RejectsUnknownDuplicateAndUnnormalizedInfluences) {
+    const std::vector<std::string> bones{"NPC Spine2 [Spn2]", "Soft_L101"};
+    CHECK(!ValidateSoftbodyBoneWeights(bones, {{{"MissingBone", 1.0f}}}).empty());
+    CHECK(!ValidateSoftbodyBoneWeights(bones, {{{"Soft_L101", 0.4f}, {"Soft_L101", 0.6f}}}).empty());
+    CHECK(!ValidateSoftbodyBoneWeights(bones, {{{"Soft_L101", 0.4f}}}).empty());
+}
+
+TEST(NormalizeSoftbodyBoneWeights_RejectsInvalidNumbers) {
+    bool negative = false, notFinite = false;
+    try { (void)NormalizeSoftbodyBoneWeights({{"Soft_L101", -0.1f}}); }
+    catch (const std::invalid_argument&) { negative = true; }
+    try { (void)NormalizeSoftbodyBoneWeights({{"Soft_L101", std::numeric_limits<float>::quiet_NaN()}}); }
+    catch (const std::invalid_argument&) { notFinite = true; }
+    CHECK(negative);
+    CHECK(notFinite);
+}
