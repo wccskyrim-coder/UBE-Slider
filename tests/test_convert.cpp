@@ -618,3 +618,29 @@ TEST(AdoptPartitionSlots_ForeignSlotsTakeTheReplacedBodysMain) {
     // Another main slot (a body split into 32 and 49 by the armor author).
     CHECK((AdoptPartitionSlots({32, 53}, {49}, 49) == std::vector<std::uint16_t>{49, 49}));
 }
+
+
+TEST(FoldSoftbodyBreastWeights_RigidArmorOnlyFoldsDynamicRig) {
+    const BoneWeights input{
+        {"NPC L Breast", 0.30f},
+        {"Soft_LBreast", 0.20f},
+        {"SmpBrsGravity00", 0.10f},
+        {"NPC Spine2 [Spn2]", 0.10f},
+        {"NPC Pelvis [Pelv]", 0.30f},
+    };
+    const auto folded = FoldSoftbodyBreastWeights(input);
+    CHECK(folded.size() == 2);
+    CHECK_NEAR(folded[0].second, 0.70f, 1e-5f);
+    CHECK(folded[0].first == "NPC Spine2 [Spn2]");
+    CHECK(folded[1].first == "NPC Pelvis [Pelv]");
+    CHECK_NEAR(folded[1].second, 0.30f, 1e-5f);
+}
+
+TEST(FoldSoftbodyBreastWeights_LeavesNonBreastWeightsUntouched) {
+    const BoneWeights input{
+        {"NPC Pelvis [Pelv]", 0.65f},
+        {"NPC Spine2 [Spn2]", 0.35f},
+    };
+    const auto folded = FoldSoftbodyBreastWeights(input);
+    CHECK(folded == input);
+}
