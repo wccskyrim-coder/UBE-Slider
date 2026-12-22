@@ -178,6 +178,8 @@ namespace UBEComp::Pipeline {
         const auto gameShapes = Shapes(game);
         const Project* project =
             env.projects ? PickProject(*env.projects, Logic::ProjectKeyForMesh(Logic::StripPgDups(mesh)), gameShapes) : nullptr;
+        const bool ubeNamespace = mesh.starts_with("!ube\\");
+        if (ubeNamespace) project = nullptr;  // UBE-owned ShapeData is already in the target family: stage 2 only.
         // Only projects for another body (CBBE) found, but the game mesh has a 3BA body: the 3BA project is hidden,
         // e.g. by another mod's slider set file of the same name. Convert what the game shows.
         if (project && !project->evidence && Logic::Has3BAEvidence(gameShapes, {})) {
@@ -246,7 +248,7 @@ namespace UBEComp::Pipeline {
 
         // Shapes for the "already UBE" and 3BA-evidence checks.
         std::vector<Logic::ShapeInfo> shapes;
-        bool alreadyUbe = false;
+        bool alreadyUbe = ubeNamespace;
         std::string sourceBodyTri;
         std::string error;
         if (!Guarded(
@@ -257,7 +259,7 @@ namespace UBEComp::Pipeline {
                         shapes.push_back({s->name.get(), s->GetNumVertices()});
                         std::string tex;
                         nif.GetTextureSlot(s, tex, 0);
-                        // A body texture that is no built-in 3BA part is an already-UBE mesh.
+                        // A !UBE namespace path or a non-3BA body texture identifies an already-UBE mesh.
                         if (ubeconv::IsBodyTexture(tex) && ubeconv::ClassifyTexture(tex, 0.0f) == ubeconv::PartKind::Armor)
                             alreadyUbe = true;
                     }
