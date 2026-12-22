@@ -309,6 +309,11 @@ BoneWeights MixWeights(const BoneWeights& own, const BoneWeights& body, float fo
                        const std::function<bool(const std::string&)>& isBody);
 // Folds GT Softbody breast, soft-support and SMP gravity weights into Spine2 for rigid breast armor only.
 BoneWeights FoldSoftbodyBreastWeights(const BoneWeights& weights);
+// True only when this exact garment Shape was detected as rigid breast armor. Other outfit Shapes keep dynamic weights.
+bool SoftbodyShapeUsesRigidBreastWeights(const std::vector<std::string>& rigidArmorShapes,
+                                         const std::string& shapeName);
+// Copies GT Softbody SMP XML references without removing outfit-specific HDT/FSMP XML references.
+void CopySoftbodyPhysicsReferences(nifly::NifFile& destination, nifly::NifFile& builtBody);
 // Normalizes one Skyrim skin vertex to at most four finite, positive influences. Influences below
 // nifly's NiSkinData 1e-4 write threshold are removed before both vertex data and skin partitions are written.
 BoneWeights NormalizeSoftbodyBoneWeights(const BoneWeights& weights);
