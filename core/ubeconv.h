@@ -222,9 +222,10 @@ struct SoftbodyConvertOptions {
     std::filesystem::path builtBodyTri;   // BodySlide femalebody_tangent.tri with the target body morphs
     std::string bodyTriPath;              // final BODYTRI path relative to Data\meshes
     std::size_t k = 8;
-    float maxMorphDistance = 8.0f;
-    std::vector<std::string> sourceBodyBones;  // UBE body bones whose weights are replaced by GT Softbody weights        // do not project body morphs onto meshes far from the reference surface
+    float maxMorphDistance = 8.0f;        // do not project body morphs onto meshes far from the reference surface
+    std::vector<std::string> sourceBodyBones;  // UBE body bones whose weights are replaced by GT Softbody weights
 };
+// The clothing transfer only changes body bones that exist in the source UBE rig; non-body bones keep their original bind transforms.
 struct SoftbodyConvertReport {
     std::vector<std::string> replacedBody;
     std::vector<std::string> addedBodyShapes;
