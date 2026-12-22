@@ -120,23 +120,57 @@ namespace {
         return true;
     }
 
-    // Splices the UBE part into `nif` in place of `old` without the `dropped` vertices (CutAway) and returns its morphs.
-    // Taken from `built` (the user's built body, same topology) when it fits, else from the ShapeData nif.
+    bool SameTriangleTopology(const std::vector<nifly::Triangle>& a, const std::vector<nifly::Triangle>& b) {
+        if (a.size() != b.size()) return false;
+        using Key = std::array<std::uint32_t, 3>;
+        const auto makeKeys = [](const std::vector<nifly::Triangle>& tris) {
+            std::vector<Key> keys;
+            keys.reserve(tris.size());
+            for (const auto& tri : tris) {
+                Key key{tri.p1, tri.p2, tri.p3};
+                std::ranges::sort(key);
+                keys.push_back(key);
+            }
+            std::ranges::sort(keys);
+            return keys;
+        };
+        return makeKeys(a) == makeKeys(b);
+    }
+
+    // Splices a body part without the vertices hidden by armor. In GT Softbody mode the built NIF
+    // is the actual target mesh, but its topology must match the UBE torso OSD index space exactly.
     TriShape SpliceBody(nifly::NifFile& nif, nifly::NiShape* old, const SliderBody& part,
-                        const std::vector<std::uint32_t>& dropped, const std::filesystem::path& built) {
+                        const std::vector<std::uint32_t>& dropped, const std::filesystem::path& built,
+                        const std::string& builtShapeName, std::vector<std::int32_t>* keepOut) {
         nifly::NifFile builtNif, dataNif;
         nifly::NifFile* src = &builtNif;
         nifly::NiShape* srcShape = nullptr;
+        const bool requireBuilt = !builtShapeName.empty();
         if (!built.empty() && builtNif.Load(built) == 0) {
-            srcShape = FindShape(builtNif, part.shape);
-            if (srcShape && srcShape->GetNumVertices() != part.base.size()) srcShape = nullptr;
+            srcShape = FindShape(builtNif, requireBuilt ? builtShapeName : part.shape);
+            if (requireBuilt && !srcShape)
+                throw std::runtime_error("GT Softbody built NIF is missing required Shape: " + builtShapeName);
+            if (srcShape && srcShape->GetNumVertices() != part.base.size()) {
+                if (requireBuilt)
+                    throw std::runtime_error("GT Softbody Shape vertex count does not match the UBE torso cut index space");
+                srcShape = nullptr;
+            }
+            if (srcShape && requireBuilt) {
+                std::vector<nifly::Triangle> builtTris;
+                srcShape->GetTriangles(builtTris);
+                if (!SameTriangleTopology(part.tris, builtTris))
+                    throw std::runtime_error("GT Softbody and UBE torso triangle topology differ; refusing index-based body cut");
+            }
+        } else if (requireBuilt) {
+            throw std::runtime_error("cannot load required GT Softbody BodySlide NIF: " + PathText(built));
         }
         if (!srcShape) {
             src = &dataNif;
             if (dataNif.Load(part.nif) != 0) throw std::runtime_error("cannot load " + PathText(part.nif));
             srcShape = FindShape(dataNif, part.shape);
         }
-        if (!srcShape) throw std::runtime_error("UBE shape missing: " + part.shape);
+        if (!srcShape) throw std::runtime_error("body shape missing: " + part.shape);
+
         // The replaced body's partition slots: the engine draws only the slots the armor's ARMA lists.
         std::vector<std::uint16_t> oldSlots;
         std::uint16_t mainSlot = 32;
@@ -152,13 +186,15 @@ namespace {
             }
         }
         auto* shape = nif.CloneShape(srcShape, part.shape, src);
-        if (!shape) throw std::runtime_error("cloning UBE shape failed: " + part.shape);
+        if (!shape) throw std::runtime_error("cloning body shape failed: " + part.shape);
         TakePlace(nif, shape, old);
 
         const auto keep = KeepMap(part.base.size(), dropped);
+        if (keepOut) *keepOut = keep;
         if (!dropped.empty()) {
             std::vector<std::uint16_t> idx(dropped.begin(), dropped.end());
-            if (nif.DeleteVertsForShape(shape, idx)) throw std::runtime_error("cut removed the whole UBE shape: " + part.shape);
+            if (nif.DeleteVertsForShape(shape, idx))
+                throw std::runtime_error("cut removed the whole body shape: " + part.shape);
         }
         {
             nifly::NiVector<nifly::BSDismemberSkinInstance::PartitionInfo> info;
@@ -179,7 +215,8 @@ namespace {
         for (const auto& [name, diff] : part.sliders) {
             TriMorph m{name, {}};
             for (const auto& [i, d] : diff) {
-                if (i < keep.size() && keep[i] >= 0) m.diff[static_cast<std::uint32_t>(keep[i])] = OffsetToSkin(nif, shape, d);
+                if (i < keep.size() && keep[i] >= 0)
+                    m.diff[static_cast<std::uint32_t>(keep[i])] = OffsetToSkin(nif, shape, d);
             }
             if (!m.diff.empty()) ts.morphs.push_back(std::move(m));
         }
@@ -467,12 +504,17 @@ ConvertReport Convert(const Assets& a, const std::filesystem::path& inNif, const
     {
         nifly::NifFile built;
         nifly::NiShape* s = nullptr;
-        if (!opt.builtTorso.empty() && built.Load(opt.builtTorso) == 0) s = FindShape(built, a.torso.shape);
+        if (!opt.builtTorso.empty() && built.Load(opt.builtTorso) == 0)
+            s = FindShape(built, opt.builtTorsoShape.empty() ? a.torso.shape : opt.builtTorsoShape);
+        if (!opt.builtTorsoShape.empty() && !s)
+            throw std::runtime_error("built target body is missing Shape: " + opt.builtTorsoShape);
         if (s && s->GetNumVertices() == a.torso.base.size()) {
             const auto v = GlobalVerts(built, s);
             const auto n = GlobalNormals(built, s);
-            std::ranges::copy(v, skin.base.begin());  // the torso comes first in a.ube
+            std::ranges::copy(v, skin.base.begin());  // torso occupies the first part of a.ube
             std::ranges::copy(n, skin.normals.begin());
+        } else if (!opt.builtTorsoShape.empty()) {
+            throw std::runtime_error("GT Softbody main Shape vertex count does not match the UBE torso");
         }
     }
     const PointIndex skinIndex(skin.base);
@@ -564,7 +606,9 @@ ConvertReport Convert(const Assets& a, const std::filesystem::path& inNif, const
         for (auto* s : bodyShapes[k]) report.replacedBody.push_back(s->name.get());
         for (std::size_t i = 1; i < bodyShapes[k].size(); ++i) bodyShapes[k][i]->flags |= kHidden;
         tri.push_back(SpliceBody(nif, bodyShapes[k].front(), *part, dropped[k],
-                                 kind == PartKind::Torso ? opt.builtTorso : std::filesystem::path()));
+                                 kind == PartKind::Torso ? opt.builtTorso : std::filesystem::path(),
+                                 kind == PartKind::Torso ? opt.builtTorsoShape : std::string{},
+                                 kind == PartKind::Torso ? &report.bodyKeepMap : nullptr));
     }
 
     // Step 3b: the armor's body bones move like the UBE body's.
