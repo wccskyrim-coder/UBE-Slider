@@ -582,8 +582,11 @@ SoftbodyConvertReport ConvertSoftbody(const SoftbodyAssets& assets,
             ReplaceShapeFromBody(nif, builtBody, sourceName, sourceName, bodySlots, true);
             report.addedBodyShapes.push_back(sourceName);
         }
-        CopyPhysicsXmlReference(nif, builtBody);
     }
+
+    // The physics XML must also be linked by bodyless outfits: their armor Shapes can still carry
+    // Softbody dynamic-bone weights even when BodySlide zapped the BaseShape entirely.
+    CopyPhysicsXmlReference(nif, builtBody);
 
     // Clothing and the retained UBE Hands/Feet surfaces receive GT Softbody's complete reference morph set.
     std::vector<TriShape> transferred;
