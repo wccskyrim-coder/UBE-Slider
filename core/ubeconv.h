@@ -307,6 +307,8 @@ using BoneWeights = std::vector<std::pair<std::string, float>>;
 // vertex without body weights is kept as it is. At most 4 bones, largest first, summing to 1.
 BoneWeights MixWeights(const BoneWeights& own, const BoneWeights& body, float follow,
                        const std::function<bool(const std::string&)>& isBody);
+// Folds GT Softbody breast, soft-support and SMP gravity weights into Spine2 for rigid breast armor only.
+BoneWeights FoldSoftbodyBreastWeights(const BoneWeights& weights);
 inline constexpr float kWeightFollowNear = 2.0f;  // armor vertices this close to the UBE body take its weights fully
 inline constexpr float kWeightFollowFar = 6.0f;   // ... fading to none at this distance
 // Replaces the body bone weights of a skinned armor shape like Outfit Studio's "Copy Bone Weights": per vertex the
