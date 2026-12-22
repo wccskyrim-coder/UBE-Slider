@@ -77,6 +77,11 @@ struct TriShape {
 void WriteTri(const std::filesystem::path& file, const std::vector<TriShape>& shapes);
 std::vector<TriShape> ReadTri(const std::filesystem::path& file);
 
+// Merges PIRT morph data by shape and morph name. New morphs replace same-name morphs.
+// Shapes in replaceShapes are replaced wholesale (used when the body geometry itself is replaced).
+std::vector<TriShape> MergeTriShapes(const std::vector<TriShape>& base, const std::vector<TriShape>& overlay,
+                                     const std::vector<std::string>& replaceShapes = {});
+
 // ---- FaceGen expression morphs of a head part (.tri, "FRTRI003") ----
 struct FaceMorph {
     std::string name;
