@@ -584,23 +584,24 @@ namespace {
         std::vector<std::vector<std::uint8_t>> ids(vertexCount);
         std::vector<std::vector<float>> values(vertexCount);
         for (std::size_t i = 0; i < vertexCount; ++i) {
-            const auto folded = FoldSoftbodyBreasts(perVertex[i]);
-            for (const auto& [bone, weight] : folded) {
+            perVertex[i] = NormalizeSoftbodyBoneWeights(FoldSoftbodyBreasts(perVertex[i]));
+            for (const auto& [bone, weight] : perVertex[i]) {
                 const auto found = std::ranges::find(bones, bone);
                 if (found == bones.end())
                     throw std::runtime_error("folded GT Softbody bone is absent from Shape bone list: " + bone);
                 const auto boneId = static_cast<std::uint32_t>(found - bones.begin());
                 ids[i].push_back(static_cast<std::uint8_t>(boneId));
                 values[i].push_back(weight);
-                if (weight > 0.0f)
-                    perBone[boneId][static_cast<std::uint16_t>(i)] = weight;
+                perBone[boneId][static_cast<std::uint16_t>(i)] = weight;
             }
         }
+        if (const auto error = ValidateSoftbodyBoneWeights(bones, perVertex); !error.empty())
+            throw std::runtime_error("invalid folded GT Softbody body weights: " + error);
 
         // Keep NiSkinData in sync for BSTriShape too: UpdateSkinPartitions consumes these
         // per-bone arrays rather than the parallel vertex-side weights.
-        for (std::uint32_t b = 0; b < bones.size(); ++b)
-            nif.SetShapeBoneWeights(shapeName, b, perBone[b]);
+        for (std::uint32_t bone = 0; bone < bones.size(); ++bone)
+            nif.SetShapeBoneWeights(shapeName, bone, perBone[bone]);
 
         if (shape->HasType<nifly::BSTriShape>()) {
             for (std::size_t i = 0; i < vertexCount; ++i)
