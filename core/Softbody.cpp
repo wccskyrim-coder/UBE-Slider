@@ -676,9 +676,34 @@ namespace {
             for (const auto bone : part.bones)
                 if (bone >= bones.size())
                     throw std::runtime_error("rigid-fold partition references an unknown bone: " + shapeName);
-            for (const auto vertex : part.vertexMap)
+            for (std::size_t localVertex = 0; localVertex < part.vertexMap.size(); ++localVertex) {
+                const auto vertex = part.vertexMap[localVertex];
                 if (vertex >= vertexCount)
                     throw std::runtime_error("rigid-fold partition vertex map is out of range: " + shapeName);
+                const auto& indices = part.boneIndices[localVertex];
+                const auto& weights = part.vertexWeights[localVertex];
+                const std::array<std::uint8_t, 4> localIds{indices.i1, indices.i2, indices.i3, indices.i4};
+                const std::array<float, 4> localWeights{weights.w1, weights.w2, weights.w3, weights.w4};
+                float sum = 0.0f;
+                for (std::size_t slot = 0; slot < 4; ++slot) {
+                    const float weight = localWeights[slot];
+                    if (!std::isfinite(weight) || weight < 0.0f)
+                        throw std::runtime_error("rigid-fold partition has invalid weights: " + shapeName);
+                    if (weight <= 0.0f) continue;
+                    if (localIds[slot] >= part.bones.size())
+                        throw std::runtime_error("rigid-fold partition local bone index is invalid: " + shapeName);
+                    const auto globalBone = part.bones[localIds[slot]];
+                    if (globalBone >= bones.size())
+                        throw std::runtime_error("rigid-fold partition bone index is out of range: " + shapeName);
+                    const auto it = std::ranges::find(perVertex[vertex], bones[globalBone],
+                                                      &std::pair<std::string, float>::first);
+                    if (it == perVertex[vertex].end() || std::abs(it->second - weight) > 0.002f)
+                        throw std::runtime_error("rigid-fold partition weight differs from expected vertex weight: " + shapeName);
+                    sum += weight;
+                }
+                if (!perVertex[vertex].empty() && std::abs(sum - 1.0f) > 0.005f)
+                    throw std::runtime_error("rigid-fold partition vertex weights are not normalized: " + shapeName);
+            }
         }
     }
 
