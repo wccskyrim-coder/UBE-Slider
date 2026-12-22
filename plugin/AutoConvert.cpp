@@ -199,6 +199,7 @@ namespace UBEComp::AutoConvert {
             if (!Guarded([&] { assets = ubeconv::LoadAssets({bodySlide}); }, error)) {
                 logger::error("AutoConvert: conversion references missing ({}), auto conversion off", error);
                 g_off = true;
+                g_softbodyRequested = false;
                 Notify("UBE Slider: UBE conversion references missing - auto conversion off");
                 return false;
             }
