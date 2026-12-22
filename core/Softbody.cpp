@@ -952,7 +952,6 @@ namespace {
             }
         }
 
-        std::vector<nifly::BSDismemberSkinInstance::PartitionInfo> dummy;
         std::vector<int> trianglePartitions;
         nifly::NiVector<nifly::BSDismemberSkinInstance::PartitionInfo> partitionInfo;
         if (!nif.GetShapePartitions(shape, partitionInfo, trianglePartitions))
