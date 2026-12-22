@@ -339,6 +339,84 @@ namespace {
         return keep;
     }
 
+    std::vector<std::int32_t> DeriveBodyKeepMapFromExisting(
+        nifly::NifFile& destination, nifly::NiShape* existing, nifly::NiShape* targetBody) {
+        const auto targetVerts = GlobalVerts(destination, targetBody);
+        const auto existingVerts = GlobalVerts(destination, existing);
+        std::vector<nifly::Triangle> targetTris, existingTris;
+        targetBody->GetTriangles(targetTris);
+        existing->GetTriangles(existingTris);
+
+        if (existingVerts.size() == targetVerts.size() &&
+            SameTriangleTopology(existingTris, targetTris))
+            return IdentityKeepMap(targetVerts.size());
+
+        // Existing UBE-native armor may already contain a zapped/cut body Shape but has no explicit
+        // Stage-1 index map. Reconstruct only when every surviving vertex maps uniquely to the GT body
+        // within a small tolerance and the surviving triangle set is exactly representable by that map.
+        PointIndex targetIndex(targetVerts);
+        std::vector<std::uint32_t> oldToTarget(existingVerts.size(), std::numeric_limits<std::uint32_t>::max());
+        std::vector<bool> matched(targetVerts.size(), false);
+        constexpr float kMaximumBodyVertexMatchDistance = 1.0f;
+        for (std::size_t oldVertex = 0; oldVertex < existingVerts.size(); ++oldVertex) {
+            const float distance = targetIndex.NearestDistance(existingVerts[oldVertex]);
+            if (distance > kMaximumBodyVertexMatchDistance)
+                throw std::runtime_error("already-UBE BaseShape cannot be mapped to GT Softbody: a surviving body vertex is too far from target");
+            const auto hits = targetIndex.Query(existingVerts[oldVertex], 1);
+            if (hits.empty() || hits.front().index >= targetVerts.size())
+                throw std::runtime_error("already-UBE BaseShape vertex has no GT Softbody correspondence");
+            const auto targetVertex = hits.front().index;
+            if (matched[targetVertex])
+                throw std::runtime_error("already-UBE BaseShape has ambiguous duplicate vertex matches in GT Softbody");
+            matched[targetVertex] = true;
+            oldToTarget[oldVertex] = targetVertex;
+        }
+
+        std::vector<std::int32_t> keepMap(targetVerts.size(), -1);
+        std::int32_t next = 0;
+        for (std::size_t targetVertex = 0; targetVertex < matched.size(); ++targetVertex)
+            if (matched[targetVertex]) keepMap[targetVertex] = next++;
+
+        using Key = std::array<std::uint32_t, 3>;
+        const auto makeKeys = [](const std::vector<nifly::Triangle>& tris) {
+            std::vector<Key> keys;
+            keys.reserve(tris.size());
+            for (const auto& tri : tris) {
+                Key key{tri.p1, tri.p2, tri.p3};
+                std::ranges::sort(key);
+                keys.push_back(key);
+            }
+            std::ranges::sort(keys);
+            return keys;
+        };
+
+        std::vector<Key> mappedExisting;
+        mappedExisting.reserve(existingTris.size());
+        for (const auto& tri : existingTris) {
+            if (tri.p1 >= oldToTarget.size() || tri.p2 >= oldToTarget.size() || tri.p3 >= oldToTarget.size())
+                throw std::runtime_error("already-UBE BaseShape triangle references an out-of-range vertex");
+            Key key{oldToTarget[tri.p1], oldToTarget[tri.p2], oldToTarget[tri.p3]};
+            std::ranges::sort(key);
+            mappedExisting.push_back(key);
+        }
+        std::ranges::sort(mappedExisting);
+
+        std::vector<Key> targetSurvivors;
+        for (const auto& tri : targetTris) {
+            if (tri.p1 >= keepMap.size() || tri.p2 >= keepMap.size() || tri.p3 >= keepMap.size())
+                throw std::runtime_error("GT Softbody target triangle references an out-of-range vertex");
+            if (keepMap[tri.p1] < 0 || keepMap[tri.p2] < 0 || keepMap[tri.p3] < 0) continue;
+            Key key{tri.p1, tri.p2, tri.p3};
+            std::ranges::sort(key);
+            targetSurvivors.push_back(key);
+        }
+        std::ranges::sort(targetSurvivors);
+        if (mappedExisting != targetSurvivors)
+            throw std::runtime_error(
+                "already-UBE BaseShape cut topology does not match a vertex-subset cut of GT Softbody; refusing unsafe body replacement");
+        return keepMap;
+    }
+
     void ReplaceMainBodyFromBuilt(nifly::NifFile& destination, nifly::NifFile& source,
                                   nifly::NiShape* existing, const std::vector<std::int32_t>& requestedKeepMap) {
         if (!existing) throw std::invalid_argument("GT Softbody body replacement requires an existing BaseShape");
@@ -346,16 +424,8 @@ namespace {
         const auto sourceVertices = from->GetNumVertices();
         auto keepMap = requestedKeepMap;
 
-        if (keepMap.empty()) {
-            std::vector<nifly::Triangle> existingTris, sourceTris;
-            existing->GetTriangles(existingTris);
-            from->GetTriangles(sourceTris);
-            if (existing->GetNumVertices() != sourceVertices ||
-                !SameTriangleTopology(existingTris, sourceTris))
-                throw std::runtime_error(
-                    "already-UBE mesh has a cut or different BaseShape topology; cannot safely map it to GT Softbody");
-            keepMap = IdentityKeepMap(sourceVertices);
-        }
+        if (keepMap.empty())
+            keepMap = DeriveBodyKeepMapFromExisting(destination, existing, from);
 
         if (keepMap.size() != sourceVertices)
             throw std::runtime_error("Stage-1 BaseShape cut map does not match the GT Softbody vertex count");
@@ -843,15 +913,8 @@ SoftbodyConvertReport ConvertSoftbody(const SoftbodyAssets& assets,
         // Apply the same map to the built target TRI so the mesh and its morph indices remain aligned.
         bodyKeepMap = options.bodyKeepMap;
         if (bodyKeepMap.empty()) {
-            std::vector<nifly::Triangle> currentTris, targetTris;
-            oldBody->GetTriangles(currentTris);
             auto* targetBody = FindUniqueShape(builtBody, "Softbody");
-            targetBody->GetTriangles(targetTris);
-            if (oldBody->GetNumVertices() != targetBody->GetNumVertices() ||
-                !SameTriangleTopology(currentTris, targetTris))
-                throw std::runtime_error(
-                    "already-UBE mesh has a cut or different BaseShape topology; cannot safely map it to GT Softbody");
-            bodyKeepMap = IdentityKeepMap(targetBody->GetNumVertices());
+            bodyKeepMap = DeriveBodyKeepMapFromExisting(nif, oldBody, targetBody);
         }
         ReplaceMainBodyFromBuilt(nif, builtBody, oldBody, bodyKeepMap);
         auto* targetBody = FindUniqueShape(nif, "BaseShape");
