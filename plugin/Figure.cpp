@@ -74,7 +74,7 @@ namespace UBEComp::Figure {
         bool NpcTarget(RE::Actor* actor, Skee::IBodyMorphInterface* morphs) {
             auto* base = actor ? actor->GetActorBase() : nullptr;
             return base && !actor->IsPlayerRef() && actor->Is3DLoaded() && !actor->IsChild() && base->GetSex() == RE::SEX::kFemale &&
-                   Records::VanillaFor(actor->GetRace()) && morphs->HasMorphs(actor);
+                   Records::IsUbeRace(actor->GetRace()) && morphs->HasMorphs(actor);
         }
 
         // Log prefix: nothing for the player, "Name (FormID): " for an NPC.
