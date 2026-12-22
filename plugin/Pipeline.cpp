@@ -323,6 +323,7 @@ namespace UBEComp::Pipeline {
             const int variant = outs->meshes[i].ends_with("_0.nif") ? 0 : 1;
             options.builtTorso = env.resolve(fs::path("meshes") / "!UBE" / "Body" /
                 ("femalebody_tangent_" + std::to_string(variant) + ".nif"));
+            if (env.softbodyAssets) options.builtTorsoShape = "Softbody";
             options.armorShapes = built;
             options.materialSource = material;
             options.foldBreasts = env.softbodyAssets == nullptr;
@@ -359,6 +360,7 @@ namespace UBEComp::Pipeline {
                 softbodyOptions.builtBody = softbodyBuiltBodies[variant];
                 softbodyOptions.builtBodyTri = softbodyBuiltTri;
                 softbodyOptions.bodyTriPath = triRel;
+                softbodyOptions.bodyKeepMap = r.report.bodyKeepMap;
                 softbodyOptions.sourceBodyBones = env.assets->ube.bones;
                 softbodyOptions.sourceBodyBones.insert(softbodyOptions.sourceBodyBones.end(),
                                                        env.assets->ref.bones.begin(), env.assets->ref.bones.end());
