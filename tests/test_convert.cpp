@@ -34,6 +34,21 @@ namespace {
         }
         return out;
     }
+    std::vector<std::string> PhysicsXmls(nifly::NifFile& nif, nifly::NiObjectNET* obj) {
+        std::vector<std::string> out;
+        for (auto& ref : obj->extraDataRefs) {
+            auto* e = nif.GetHeader().GetBlock<nifly::NiStringExtraData>(ref);
+            if (e && e->name.get() == "HDT Skinned Mesh Physics Object")
+                out.push_back(e->stringData.get());
+        }
+        return out;
+    }
+    void AddPhysicsXml(nifly::NifFile& nif, nifly::NiObjectNET* obj, const std::string& path) {
+        auto extra = std::make_unique<nifly::NiStringExtraData>();
+        extra->name.get() = "HDT Skinned Mesh Physics Object";
+        extra->stringData.get() = path;
+        nif.AssignExtraData(obj, std::move(extra));
+    }
     nifly::BSTriShape* AddShape(nifly::NifFile& nif, const std::string& name) {
         auto shape = std::make_unique<nifly::BSTriShape>();
         shape->name.get() = name;
@@ -699,4 +714,37 @@ TEST(NormalizeSoftbodyBoneWeights_RejectsInvalidNumbers) {
     catch (const std::invalid_argument&) { notFinite = true; }
     CHECK(negative);
     CHECK(notFinite);
+}
+
+TEST(SoftbodyRigidFoldPolicy_IsScopedToDetectedArmorShapes) {
+    const std::vector<std::string> rigidShapes{"RigidBreastplate", "HardCorset"};
+    CHECK(SoftbodyShapeUsesRigidBreastWeights(rigidShapes, "RigidBreastplate"));
+    CHECK(SoftbodyShapeUsesRigidBreastWeights(rigidShapes, "HardCorset"));
+    CHECK(!SoftbodyShapeUsesRigidBreastWeights(rigidShapes, "LooseShirt"));
+    CHECK(!SoftbodyShapeUsesRigidBreastWeights(rigidShapes, "SMPCloth"));
+    CHECK(!SoftbodyShapeUsesRigidBreastWeights(rigidShapes, "Skirt"));
+}
+
+TEST(CopySoftbodyPhysicsReferences_PreservesOutfitSmpOnBodylessNif) {
+    nifly::NifFile outfit, builtBody;
+    outfit.Create(nifly::NiVersion::getSK());
+    builtBody.Create(nifly::NiVersion::getSK());
+
+    // BodySlide may zap BaseShape from an outfit; the converter must link GT Softbody XML at the root instead.
+    auto* cuirass = AddShape(outfit, "Cuirass");
+    auto* softbody = AddShape(builtBody, "Softbody");
+    (void)cuirass;
+    AddPhysicsXml(outfit, outfit.GetRootNode(), "meshes\\armor\\sample\\cuirass_smp.xml");
+    AddPhysicsXml(builtBody, softbody, "meshes\\actors\\character\\character assets\\softbodyFix.xml");
+
+    CopySoftbodyPhysicsReferences(outfit, builtBody);
+    auto rootLinks = PhysicsXmls(outfit, outfit.GetRootNode());
+    CHECK(std::ranges::count(rootLinks, "meshes\\armor\\sample\\cuirass_smp.xml") == 1);
+    CHECK(std::ranges::count(rootLinks, "meshes\\actors\\character\\character assets\\softbodyFix.xml") == 1);
+
+    // A second pass is idempotent: it must not add duplicate XML links.
+    CopySoftbodyPhysicsReferences(outfit, builtBody);
+    rootLinks = PhysicsXmls(outfit, outfit.GetRootNode());
+    CHECK(std::ranges::count(rootLinks, "meshes\\armor\\sample\\cuirass_smp.xml") == 1);
+    CHECK(std::ranges::count(rootLinks, "meshes\\actors\\character\\character assets\\softbodyFix.xml") == 1);
 }
