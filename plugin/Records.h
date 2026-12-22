@@ -6,6 +6,8 @@ namespace UBEComp::Records {
     RE::TESRace* UbeFor(RE::TESRace* vanilla);
     // The vanilla race whose UBE counterpart `ube` is by name ("00UBE_NordRace" -> NordRace); nullptr for other races.
     RE::TESRace* VanillaFor(const RE::TESRace* ube);
+    // True for every UBE race value in the source->UBE mapping, including custom [Races]/MorphRace mappings.
+    bool IsUbeRace(const RE::TESRace* race);
     RE::TESObjectARMO* UbeSkin();
     // RaceMenu shows playable head parts only: UBE on, UBE-made ones, all hair, and with head fit the other
     // foreign parts except faces and incompatible eyes, without head fit still compatible brows; UBE off, no UBE-made ones. Touches only parts that were playable at data load; NPCs keep their parts either way.
