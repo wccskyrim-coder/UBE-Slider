@@ -789,7 +789,11 @@ namespace {
                 if (vertex < own.size() && weight > 0.0f)
                     own[vertex].emplace_back(oldBones[b], weight);
         }
-        if (usedBones.empty()) return false;
+        // `usedBones` is populated from the mixed output below; at this point only the
+        // source per-vertex arrays exist. Checking usedBones here made every garment
+        // return false before GT Softbody weights could be transferred.
+        if (std::ranges::none_of(own, [](const BoneWeights& weights) { return !weights.empty(); }))
+            return false;
 
         std::set<std::string> bodyBoneSet(options.sourceBodyBones.begin(), options.sourceBodyBones.end());
         bodyBoneSet.insert(assets.body.bones.begin(), assets.body.bones.end());
