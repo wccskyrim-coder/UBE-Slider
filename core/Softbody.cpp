@@ -597,14 +597,15 @@ namespace {
             }
         }
 
+        // Keep NiSkinData in sync for BSTriShape too: UpdateSkinPartitions consumes these
+        // per-bone arrays rather than the parallel vertex-side weights.
+        for (std::uint32_t b = 0; b < bones.size(); ++b)
+            nif.SetShapeBoneWeights(shapeName, b, perBone[b]);
+
         if (shape->HasType<nifly::BSTriShape>()) {
             for (std::size_t i = 0; i < vertexCount; ++i)
                 nif.SetShapeVertWeights(shapeName, static_cast<std::uint16_t>(i), ids[i], values[i]);
-        } else {
-            for (std::uint32_t b = 0; b < bones.size(); ++b)
-                nif.SetShapeBoneWeights(shapeName, b, perBone[b]);
         }
-
         const auto* skinVertices = nif.GetVertsForShape(shape);
         if (!skinVertices || skinVertices->size() != vertexCount)
             throw std::runtime_error("cannot access skin-space vertices while folding GT Softbody body: " + shapeName);
