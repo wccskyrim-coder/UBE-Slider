@@ -9,6 +9,21 @@ using namespace ubeconv;
 
 namespace {
     std::filesystem::path Temp(const char* name) { return std::filesystem::temp_directory_path() / name; }
+
+    TriMorph MakeMorph(const std::string& name,
+                       std::initializer_list<std::pair<std::uint32_t, Vector3>> deltas) {
+        TriMorph morph;
+        morph.name = name;
+        for (const auto& [index, delta] : deltas) morph.diff.emplace(index, delta);
+        return morph;
+    }
+
+    TriShape MakeShape(const std::string& name, std::initializer_list<TriMorph> morphs) {
+        TriShape shape;
+        shape.name = name;
+        shape.morphs.assign(morphs.begin(), morphs.end());
+        return shape;
+    }
 }
 
 TEST(Osd_RoundTrip) {
@@ -97,12 +112,18 @@ TEST(Tri_RoundTripWithinQuantisation) {
 
 TEST(MergeTriShapes_ReplacesOverlappingMorphsAndPreservesOthers) {
     const std::vector<TriShape> base{
-        {"Armor", {{"Breasts", {{{0, Vector3(1, 0, 0)}}}}, {"OldOnly", {{{1, 0, Vector3(0, 1, 0)}}}}}},
-        {"BaseShape", {{"Breasts", {{{0, Vector3(9, 0, 0)}}}}}}
+        MakeShape("Armor", {
+            MakeMorph("Breasts", {{0, Vector3(1, 0, 0)}}),
+            MakeMorph("OldOnly", {{1, Vector3(0, 1, 0)}}),
+        }),
+        MakeShape("BaseShape", {MakeMorph("Breasts", {{0, Vector3(9, 0, 0)}})}),
     };
     const std::vector<TriShape> overlay{
-        {"Armor", {{"Breasts", {{{0, Vector3(0, 2, 0)}}}}, {"Boobs Squeeze", {{{2, Vector3(0, 0, 3)}}}}}},
-        {"BaseShape", {{"Breasts", {{{0, Vector3(0, 0, 4)}}}}}}
+        MakeShape("Armor", {
+            MakeMorph("Breasts", {{0, Vector3(0, 2, 0)}}),
+            MakeMorph("Boobs Squeeze", {{2, Vector3(0, 0, 3)}}),
+        }),
+        MakeShape("BaseShape", {MakeMorph("Breasts", {{0, Vector3(0, 0, 4)}})}),
     };
     const auto merged = MergeTriShapes(base, overlay, {"BaseShape"});
     CHECK(merged.size() == 2);
@@ -115,8 +136,8 @@ TEST(MergeTriShapes_ReplacesOverlappingMorphsAndPreservesOthers) {
 }
 
 TEST(MergeTriShapes_AppendsNewShapesAndRejectsDuplicateBaseShapes) {
-    const std::vector<TriShape> base{{"Armor", {{"A", {{{0, Vector3(1, 0, 0)}}}}}}};
-    const std::vector<TriShape> overlay{{"Hands", {{"B", {{{0, Vector3(0, 1, 0)}}}}}}};
+    const std::vector<TriShape> base{MakeShape("Armor", {MakeMorph("A", {{0, Vector3(1, 0, 0)}})})};
+    const std::vector<TriShape> overlay{MakeShape("Hands", {MakeMorph("B", {{0, Vector3(0, 1, 0)}})})};
     const auto merged = MergeTriShapes(base, overlay);
     CHECK(merged.size() == 2);
     CHECK(merged[1].name == "Hands");
@@ -133,11 +154,13 @@ TEST(MergeTriShapes_AppendsNewShapesAndRejectsDuplicateBaseShapes) {
 
 TEST(RemapTriShapeVertices_FiltersAndCompactsBodyMorphIndices) {
     const std::vector<TriShape> shapes{
-        {"BaseShape", {
-            {"Breasts", {{{0, Vector3(1, 0, 0)}, {2, Vector3(0, 1, 0)}, {3, Vector3(0, 0, 1)}}}},
-            {"Belly", {{{1, Vector3(0, 2, 0)}, {3, Vector3(0, 0, 2)}}}}
-        }},
-        {"Armor", {{"Breasts", {{{0, Vector3(9, 0, 0)}}}}}
+        MakeShape("BaseShape", {
+            MakeMorph("Breasts", {
+                {0, Vector3(1, 0, 0)}, {2, Vector3(0, 1, 0)}, {3, Vector3(0, 0, 1)},
+            }),
+            MakeMorph("Belly", {{1, Vector3(0, 2, 0)}, {3, Vector3(0, 0, 2)}}),
+        }),
+        MakeShape("Armor", {MakeMorph("Breasts", {{0, Vector3(9, 0, 0)}})}),
     };
     const std::vector<std::int32_t> keep{0, -1, 1, 2, -1};
     const auto remapped = RemapTriShapeVertices(shapes, "BaseShape", keep);
