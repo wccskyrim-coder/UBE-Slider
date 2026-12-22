@@ -309,6 +309,13 @@ BoneWeights MixWeights(const BoneWeights& own, const BoneWeights& body, float fo
                        const std::function<bool(const std::string&)>& isBody);
 // Folds GT Softbody breast, soft-support and SMP gravity weights into Spine2 for rigid breast armor only.
 BoneWeights FoldSoftbodyBreastWeights(const BoneWeights& weights);
+// Normalizes one Skyrim skin vertex to at most four finite, positive influences. Influences below
+// nifly's NiSkinData 1e-4 write threshold are removed before both vertex data and skin partitions are written.
+BoneWeights NormalizeSoftbodyBoneWeights(const BoneWeights& weights);
+// Returns an empty string when every vertex is a valid Skyrim four-influence weight set.
+std::string ValidateSoftbodyBoneWeights(const std::vector<std::string>& bones,
+                                        const std::vector<BoneWeights>& perVertex,
+                                        float sumTolerance = 0.005f);
 inline constexpr float kWeightFollowNear = 2.0f;  // armor vertices this close to the UBE body take its weights fully
 inline constexpr float kWeightFollowFar = 6.0f;   // ... fading to none at this distance
 // Replaces the body bone weights of a skinned armor shape like Outfit Studio's "Copy Bone Weights": per vertex the
