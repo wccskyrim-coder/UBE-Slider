@@ -574,7 +574,7 @@ ConvertReport Convert(const Assets& a, const std::filesystem::path& inNif, const
     }
 
     // Step 3c: under a rigid armor the breasts stop swinging, those of the body copy and of every shape over them.
-    if (rigid)
+    if (rigid && opt.foldBreasts)
         for (auto* shape : nif.GetShapes())
             if (FoldBreastWeights(nif, shape)) report.folded.push_back(shape->name.get());
 
