@@ -870,6 +870,11 @@ namespace {
 }  // namespace
 
 
+BoneWeights FoldSoftbodyBreastWeights(const BoneWeights& weights) {
+    return FoldSoftbodyBreasts(weights);
+}
+
+
 SoftbodyConvertReport ConvertSoftbody(const SoftbodyAssets& assets,
                                       const std::filesystem::path& inNif,
                                       const std::filesystem::path& inTri,
