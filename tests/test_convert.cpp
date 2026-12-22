@@ -192,6 +192,48 @@ TEST(MergeBodies_ConcatenatesNormals) {
     CHECK_NEAR(m.normals[2].y, 1.0f, 1e-6f);
 }
 
+
+TEST(MergeMorphSurfaces_CombinesShapeIndicesAndMorphs) {
+    SliderBody a, b;
+    a.shape = "Softbody";
+    a.base = {Vector3(0, 0, 0), Vector3(1, 0, 0)};
+    a.normals = {Vector3(0, 0, 1), Vector3(0, 0, 1)};
+    a.sliders["Breasts"][1] = Vector3(0, 0, 2);
+    a.defaults["Breasts"] = {0.0f, 0.0f};
+
+    b.shape = "body_brs";
+    b.base = {Vector3(2, 0, 0)};
+    b.normals = {Vector3(0, 0, 1)};
+    b.sliders["Breasts"][0] = Vector3(0, 1, 0);
+    b.sliders["Boobs Squeeze"][0] = Vector3(0, 0, 1);
+    b.defaults["Breasts"] = {0.0f, 0.0f};
+
+    const auto merged = MergeMorphSurfaces({&a, &b});
+    CHECK(merged.shape == "MorphSurface");
+    CHECK(merged.base.size() == 3);
+    CHECK(merged.normals.size() == 3);
+    CHECK_NEAR(merged.base[2].x, 2.0f, 1e-6f);
+    CHECK_NEAR(merged.sliders.at("Breasts").at(1).z, 2.0f, 1e-6f);
+    CHECK_NEAR(merged.sliders.at("Breasts").at(2).y, 1.0f, 1e-6f);
+    CHECK_NEAR(merged.sliders.at("Boobs Squeeze").at(2).z, 1.0f, 1e-6f);
+    CHECK(merged.weights.empty());
+    CHECK(merged.bones.empty());
+}
+
+TEST(MergeMorphSurfaces_RejectsInconsistentShapeData) {
+    SliderBody a, b;
+    a.base = {Vector3(0, 0, 0)};
+    a.normals = {Vector3(0, 0, 1)};
+    b.base = {Vector3(1, 0, 0)};
+    bool threw = false;
+    try {
+        (void)MergeMorphSurfaces({&a, &b});
+    } catch (const std::runtime_error&) {
+        threw = true;
+    }
+    CHECK(threw);
+}
+
 TEST(MergeBodies_MergesBonesByName) {
     SliderBody a, b;
     a.base = {Vector3(0, 0, 0)};
