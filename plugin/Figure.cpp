@@ -29,6 +29,7 @@ namespace UBEComp::Figure {
 
         std::atomic<const ubeconv::FigureTable*> g_table = nullptr;  // set once by the worker, never freed
         std::atomic<bool> g_off = false;                             // feature off or failed: Refresh clears stale morphs
+        std::atomic<bool> g_softbodyTable = false;                    // FigureTable targets GT Softbody instead of standard UBE
 
         // The conversion state of one body. Main thread only.
         struct Body {
@@ -67,14 +68,16 @@ namespace UBEComp::Figure {
         // The player if the conversion applies to it now, else nullptr.
         RE::PlayerCharacter* Target(const ubeconv::FigureTable* table, Skee::IBodyMorphInterface* morphs) {
             auto* player = RE::PlayerCharacter::GetSingleton();
-            return table && morphs && player && State::IsUBE() && Records::UbeFor(player->GetRace()) ? player : nullptr;
+            const bool softbodyRace = player && g_softbodyTable.load() && Records::IsUbeRace(player->GetRace());
+            return table && morphs && player && (softbodyRace || (State::IsUBE() && Records::UbeFor(player->GetRace()))) ? player : nullptr;
         }
 
         // A loaded woman already using a UBE race: OBody can give her 3BA/CBBE presets like the player.
         bool NpcTarget(RE::Actor* actor, Skee::IBodyMorphInterface* morphs) {
             auto* base = actor ? actor->GetActorBase() : nullptr;
             return base && !actor->IsPlayerRef() && actor->Is3DLoaded() && !actor->IsChild() && base->GetSex() == RE::SEX::kFemale &&
-                   Records::VanillaFor(actor->GetRace()) && morphs->HasMorphs(actor);
+                   (Records::VanillaFor(actor->GetRace()) ||
+                    (g_softbodyTable.load() && Records::IsUbeRace(actor->GetRace()))) && morphs->HasMorphs(actor);
         }
 
         // Log prefix: nothing for the player, "Name (FormID): " for an NPC.
@@ -99,15 +102,41 @@ namespace UBEComp::Figure {
             // nifly on user-installed files: a crash in there must not take the game down (as in AutoConvert).
             const bool built = Guarded(
                 [&] {
-                    const std::vector<fs::path> roots{fs::current_path() / "Data" / "CalienteTools" / "BodySlide"};
+                    const auto dataRoot = fs::current_path() / "Data";
+                    const std::vector<fs::path> roots{dataRoot / "CalienteTools" / "BodySlide"};
                     const auto assets = ubeconv::LoadAssets(roots);
                     const auto src = ubeconv::LoadSliderBody(roots, ubeconv::k3BAOsp, ubeconv::k3BASet, ubeconv::k3BAShape);
                     ubeconv::FigureOptions o;
                     o.regularization = s.figureRegularization;
                     o.lo = s.figureMin;
                     o.hi = s.figureMax;
-                    table = std::make_unique<ubeconv::FigureTable>(ubeconv::BuildFigureTable(
-                        assets->ube, src, assets->ref, assets->ref.sliders.at(assets->refSlider), assets->refSign, o));
+
+                    const auto softbodyTemplate = roots.front() / "RefTemplates" / "SoftbodyUBE.xml";
+                    const auto bodyOutput = dataRoot / "meshes" / "!UBE" / "Body";
+                    const bool softbodyBuilt =
+                        fs::is_regular_file(softbodyTemplate) &&
+                        fs::is_regular_file(bodyOutput / "femalebody_tangent_0.nif") &&
+                        fs::is_regular_file(bodyOutput / "femalebody_tangent_1.nif") &&
+                        fs::is_regular_file(bodyOutput / "femalebody_tangent.tri");
+                    if (softbodyBuilt) {
+                        const auto softbody = ubeconv::LoadSoftbodyAssets(roots);
+                        const auto refIt = softbody->referenceBody.sliders.find("Soft To DefaultUBE");
+                        if (refIt == softbody->referenceBody.sliders.end() || refIt->second.empty())
+                            throw std::runtime_error("Softbody conversion reference is missing its non-empty 'Soft To DefaultUBE' mapping morph");
+
+                        // Soft To DefaultUBE moves the GT Softbody reference surface into standard UBE space.
+                        // Detect the direction against the standard UBE body, then solve the FigureTable on GT Softbody's
+                        // own vertex and morph set so SKEE never writes standard-UBE deltas onto Softbody vertices.
+                        const float refSign = ubeconv::DetectRefSign(
+                            softbody->referenceBody.base, refIt->second, assets->ubeIndex);
+                        table = std::make_unique<ubeconv::FigureTable>(ubeconv::BuildFigureTable(
+                            softbody->body, src, softbody->referenceBody, refIt->second, refSign, o));
+                        g_softbodyTable = true;
+                    } else {
+                        table = std::make_unique<ubeconv::FigureTable>(ubeconv::BuildFigureTable(
+                            assets->ube, src, assets->ref, assets->ref.sliders.at(assets->refSlider), assets->refSign, o));
+                        g_softbodyTable = false;
+                    }
                     table->transferred.clear();
                 },
                 error);
@@ -118,8 +147,8 @@ namespace UBEComp::Figure {
                 return;
             }
             const auto seconds = std::chrono::duration<double>(Clock::now() - start).count();
-            logger::info("Figure: conversion table ready, {} 3BA sliders -> {} UBE sliders, {:.1f} s", table->src.size(),
-                         table->ube.size(), seconds);
+            logger::info("Figure: conversion table ready, {} 3BA sliders -> {} {} sliders, {:.1f} s", table->src.size(),
+                         table->ube.size(), g_softbodyTable.load() ? "GT Softbody" : "UBE", seconds);
             g_table = table.release();
             Refresh();
             for (;;) {  // the check, on this worker
