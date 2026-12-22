@@ -735,8 +735,9 @@ namespace {
                 mixed[i] = MixWeights(own[i], BoneWeights(blend.begin(), blend.end()), follow, isBody);
             }
             if (rigidBreasts) mixed[i] = FoldSoftbodyBreasts(mixed[i]);
+            mixed[i] = NormalizeSoftbodyBoneWeights(mixed[i]);
             for (const auto& [bone, weight] : mixed[i])
-                if (weight > 1e-4f) usedBones.insert(bone);
+                if (weight >= 1e-4f) usedBones.insert(bone);
         }
 
         if (usedBones.size() > 256)
@@ -757,6 +758,7 @@ namespace {
             boneBlockIds.push_back(static_cast<int>(nif.GetBlockID(node)));
         }
         nif.SetShapeBoneIDList(shape, boneBlockIds);
+        std::vector<nifly::MatTransform> expectedSkinToBone(newBones.size());
         for (std::uint32_t b = 0; b < newBones.size(); ++b) {
             const auto& name = newBones[b];
             nifly::MatTransform globalBind;
@@ -772,6 +774,7 @@ namespace {
                 throw std::runtime_error("no bind transform is available for garment bone: " + name);
             }
             const auto skinToBone = globalBind.ComposeTransforms(globalToSkin.InverseTransform());
+            expectedSkinToBone[b] = skinToBone;
             nif.SetShapeTransformSkinToBone(shape, b, skinToBone);
         }
 
@@ -779,30 +782,50 @@ namespace {
         if (!skinVertices || skinVertices->size() != mixed.size())
             throw std::runtime_error("cannot access skin-space vertices after Softbody bone expansion: " + shapeName);
 
+        if (const auto error = ValidateSoftbodyBoneWeights(newBones, mixed); !error.empty())
+            throw std::runtime_error("invalid GT Softbody weights for " + shapeName + ": " + error);
+
         std::vector<std::unordered_map<std::uint16_t, float>> perBone(newBones.size());
         for (std::size_t i = 0; i < mixed.size(); ++i) {
-            std::vector<std::uint8_t> ids;
-            std::vector<float> values;
             for (const auto& [bone, weight] : mixed[i]) {
                 const auto found = boneIds.find(bone);
-                if (found == boneIds.end()) continue;
-                ids.push_back(static_cast<std::uint8_t>(found->second));
-                values.push_back(weight);
-                if (weight > 0.0f) perBone[found->second][static_cast<std::uint16_t>(i)] = weight;
+                if (found == boneIds.end())
+                    throw std::runtime_error("normalized Softbody weight references an unindexed bone: " + bone);
+                if (weight >= 1e-4f)
+                    perBone[found->second][static_cast<std::uint16_t>(i)] = weight;
             }
-            if (shape->HasType<nifly::BSTriShape>())
-                nif.SetShapeVertWeights(shapeName, static_cast<std::uint16_t>(i), ids, values);
         }
 
-        if (!shape->HasType<nifly::BSTriShape>()) {
-            for (std::uint32_t b = 0; b < newBones.size(); ++b)
-                nif.SetShapeBoneWeights(shapeName, b, perBone[b]);
+        // NiSkinData is the source used by nifly::UpdateSkinPartitions. BSTriShape also stores
+        // per-vertex weights separately, so both representations must be kept in sync.
+        for (std::uint32_t b = 0; b < newBones.size(); ++b)
+            nif.SetShapeBoneWeights(shapeName, b, perBone[b]);
+
+        if (shape->HasType<nifly::BSTriShape>()) {
+            for (std::size_t i = 0; i < mixed.size(); ++i) {
+                std::vector<std::uint8_t> ids;
+                std::vector<float> values;
+                ids.reserve(mixed[i].size());
+                values.reserve(mixed[i].size());
+                for (const auto& [bone, weight] : mixed[i]) {
+                    const auto found = boneIds.find(bone);
+                    if (found == boneIds.end())
+                        throw std::runtime_error("normalized Softbody weight references an unindexed bone: " + bone);
+                    ids.push_back(static_cast<std::uint8_t>(found->second));
+                    values.push_back(weight);
+                }
+                nif.SetShapeVertWeights(shapeName, static_cast<std::uint16_t>(i), ids, values);
+            }
         }
 
         for (std::uint32_t b = 0; b < newBones.size(); ++b) {
             nifly::MatTransform skinToBone;
             if (!nif.GetShapeTransformSkinToBone(shape, b, skinToBone))
                 throw std::runtime_error("rewritten bone has no Skin-to-Bone transform: " + shapeName + " / " + newBones[b]);
+            if (!skinToBone.IsNearlyEqualTo(expectedSkinToBone[b]))
+                throw std::runtime_error("Skin-to-Bone transform changed unexpectedly while writing " +
+                                         shapeName + " / " + newBones[b]);
+
             nifly::BoundingSphere bounds;
             if (!perBone[b].empty()) {
                 for (const auto& [vertex, weight] : perBone[b])
@@ -814,6 +837,34 @@ namespace {
             }
             nif.SetShapeBoneBounds(shapeName, b, bounds);
         }
+
+        // Read the skin palette back after nifly mutates the NIF. This catches stale IDs, duplicate
+        // names, and bind-pose changes before a broken mesh can be saved to disk.
+        std::vector<std::string> readBackBones;
+        std::vector<int> readBackBoneIds;
+        if (nif.GetShapeBoneList(shape, readBackBones) != newBones.size() || readBackBones != newBones ||
+            nif.GetShapeBoneIDList(shape, readBackBoneIds) != boneBlockIds.size() ||
+            readBackBoneIds != boneBlockIds)
+            throw std::runtime_error("GT Softbody bone palette did not round-trip for Shape: " + shapeName);
+
+        nifly::MatTransform readBackGlobalToSkin;
+        if (!nif.GetShapeTransformGlobalToSkin(shape, readBackGlobalToSkin) ||
+            !readBackGlobalToSkin.IsNearlyEqualTo(globalToSkin))
+            throw std::runtime_error("Global-to-Skin transform changed while rewriting GT Softbody weights: " + shapeName);
+
+        std::vector<BoneWeights> readBackWeights(mixed.size());
+        for (std::uint32_t b = 0; b < readBackBones.size(); ++b) {
+            std::unordered_map<std::uint16_t, float> weights;
+            nif.GetShapeBoneWeights(shape, b, weights);
+            for (const auto& [vertex, weight] : weights)
+                if (vertex < readBackWeights.size() && weight >= 1e-4f)
+                    readBackWeights[vertex].emplace_back(readBackBones[b], weight);
+        }
+        for (auto& weights : readBackWeights)
+            weights = NormalizeSoftbodyBoneWeights(weights);
+        if (const auto error = ValidateSoftbodyBoneWeights(readBackBones, readBackWeights); !error.empty())
+            throw std::runtime_error("GT Softbody weights failed read-back validation for " + shapeName + ": " + error);
+
         nif.UpdateSkinPartitions(shape);
         return true;
     }
@@ -862,6 +913,67 @@ namespace {
 
 BoneWeights FoldSoftbodyBreastWeights(const BoneWeights& weights) {
     return FoldSoftbodyBreasts(weights);
+}
+
+BoneWeights NormalizeSoftbodyBoneWeights(const BoneWeights& weights) {
+    std::map<std::string, float> merged;
+    for (const auto& [bone, weight] : weights) {
+        if (bone.empty()) throw std::invalid_argument("Softbody vertex weight has an empty bone name");
+        if (!std::isfinite(weight) || weight < 0.0f)
+            throw std::invalid_argument("Softbody vertex weight is negative or non-finite: " + bone);
+        if (weight >= 1e-4f) merged[bone] += weight;
+    }
+
+    BoneWeights out;
+    out.reserve(merged.size());
+    for (const auto& [bone, weight] : merged)
+        if (std::isfinite(weight) && weight >= 1e-4f) out.emplace_back(bone, weight);
+    std::ranges::stable_sort(out, [](const auto& a, const auto& b) { return a.second > b.second; });
+    if (out.size() > 4) out.resize(4);
+
+    float sum = 0.0f;
+    for (const auto& [bone, weight] : out) sum += weight;
+    if (!out.empty()) {
+        if (!std::isfinite(sum) || sum <= 1e-6f)
+            throw std::invalid_argument("Softbody vertex has no finite positive skin-weight sum");
+        for (auto& [bone, weight] : out) weight /= sum;
+    }
+    return out;
+}
+
+std::string ValidateSoftbodyBoneWeights(const std::vector<std::string>& bones,
+                                        const std::vector<BoneWeights>& perVertex,
+                                        float sumTolerance) {
+    if (bones.empty()) return "Softbody skin has no bones";
+    if (bones.size() > 256) return "Softbody skin exceeds the 8-bit bone-index limit";
+    if (!std::isfinite(sumTolerance) || sumTolerance < 0.0f)
+        return "Softbody weight validation tolerance is invalid";
+
+    std::set<std::string> boneSet;
+    for (const auto& bone : bones) {
+        if (bone.empty()) return "Softbody skin contains an empty bone name";
+        if (!boneSet.insert(bone).second) return "Softbody skin contains duplicate bone names: " + bone;
+    }
+
+    for (std::size_t vertex = 0; vertex < perVertex.size(); ++vertex) {
+        const auto& weights = perVertex[vertex];
+        if (weights.size() > 4)
+            return "Softbody vertex " + std::to_string(vertex) + " exceeds four bone influences";
+        std::set<std::string> seen;
+        float sum = 0.0f;
+        for (const auto& [bone, weight] : weights) {
+            if (!boneSet.contains(bone))
+                return "Softbody vertex " + std::to_string(vertex) + " references unknown bone: " + bone;
+            if (!seen.insert(bone).second)
+                return "Softbody vertex " + std::to_string(vertex) + " repeats bone: " + bone;
+            if (!std::isfinite(weight) || weight <= 0.0f)
+                return "Softbody vertex " + std::to_string(vertex) + " has a non-positive or non-finite weight";
+            sum += weight;
+        }
+        if (!weights.empty() && std::abs(sum - 1.0f) > sumTolerance)
+            return "Softbody vertex " + std::to_string(vertex) + " has a non-normalized weight sum";
+    }
+    return {};
 }
 
 
