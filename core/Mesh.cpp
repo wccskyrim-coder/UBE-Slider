@@ -15,8 +15,20 @@ namespace {
     // treated as global (true for the body and armor meshes BodySlide produces).
     nifly::MatTransform SkinToGlobal(nifly::NifFile& nif, nifly::NiShape* shape) {
         nifly::MatTransform globalToSkin;
-        if (!nif.GetShapeTransformGlobalToSkin(shape, globalToSkin)) return nifly::MatTransform();
-        return globalToSkin.InverseTransform();
+        if (nif.GetShapeTransformGlobalToSkin(shape, globalToSkin))
+            return globalToSkin.InverseTransform();
+
+        // A missing stored Global-to-Skin matrix is not an identity transform for skinned meshes.
+        // Ask nifly to calculate it from the shape's Skin-to-Bone transforms and node hierarchy.
+        if (shape && shape->HasSkinInstance()) {
+            if (!nif.CalcShapeTransformGlobalToSkin(shape, globalToSkin))
+                throw std::runtime_error("cannot calculate Global-to-Skin transform for skinned Shape: " +
+                                         shape->name.get());
+            return globalToSkin.InverseTransform();
+        }
+
+        // Unskinned geometry is already expressed in global/model space.
+        return nifly::MatTransform();
     }
     Vector3 Linear(const nifly::MatTransform& t, const Vector3& v) {
         return t.ApplyTransform(v) - t.ApplyTransform(Vector3());
@@ -126,11 +138,13 @@ SliderBody LoadSliderBody(const std::vector<std::filesystem::path>& roots, const
     std::vector<std::string> boneNames;
     nif.GetShapeBoneList(shape, boneNames);
     nifly::MatTransform globalToSkin;
-    if (!nif.GetShapeTransformGlobalToSkin(shape, globalToSkin)) globalToSkin = nifly::MatTransform();
+    if (!nif.CalcShapeTransformGlobalToSkin(shape, globalToSkin))
+        throw std::runtime_error("cannot calculate Global-to-Skin transform for BodySlide Shape: " + shapeName);
     body.weights.resize(body.base.size());
     for (std::uint32_t b = 0; b < boneNames.size(); ++b) {
         nifly::MatTransform skinToBone;
-        nif.GetShapeTransformSkinToBone(shape, b, skinToBone);
+        if (!nif.GetShapeTransformSkinToBone(shape, b, skinToBone))
+            throw std::runtime_error("missing Skin-to-Bone transform for Shape '" + shapeName + "', bone '" + boneNames[b] + "'");
         body.bones.push_back(boneNames[b]);
         body.globalToBone.push_back(skinToBone.ComposeTransforms(globalToSkin));
         std::unordered_map<std::uint16_t, float> w;
