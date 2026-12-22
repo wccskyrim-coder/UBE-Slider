@@ -70,11 +70,11 @@ namespace UBEComp::Figure {
             return table && morphs && player && State::IsUBE() && Records::UbeFor(player->GetRace()) ? player : nullptr;
         }
 
-        // A loaded woman of a UBE race that is not the player: OBody gives her 3BA/CBBE presets like anyone else.
+        // A loaded woman of any race mapped by UBE (including custom MorphRace/[Races] mappings): OBody can give her 3BA/CBBE presets.
         bool NpcTarget(RE::Actor* actor, Skee::IBodyMorphInterface* morphs) {
             auto* base = actor ? actor->GetActorBase() : nullptr;
             return base && !actor->IsPlayerRef() && actor->Is3DLoaded() && !actor->IsChild() && base->GetSex() == RE::SEX::kFemale &&
-                   Records::VanillaFor(actor->GetRace()) && morphs->HasMorphs(actor);
+                   (Records::UbeFor(actor->GetRace()) || Records::VanillaFor(actor->GetRace())) && morphs->HasMorphs(actor);
         }
 
         // Log prefix: nothing for the player, "Name (FormID): " for an NPC.
