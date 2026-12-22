@@ -731,8 +731,7 @@ TEST(SoftbodyRigidFoldPolicy_NormalGarmentsKeepDynamicBreastWeights) {
         {"NPC L Breast", 0.30f},
         {"Soft_LBreast", 0.20f},
         {"SmpBrsGravity00", 0.10f},
-        {"NPC Spine2 [Spn2]", 0.10f},
-        {"NPC Pelvis [Pelv]", 0.30f},
+        {"NPC Pelvis [Pelv]", 0.40f},
     };
     const auto convertFor = [&](const std::string& shape) {
         auto weights = source;
@@ -753,7 +752,8 @@ TEST(SoftbodyRigidFoldPolicy_NormalGarmentsKeepDynamicBreastWeights) {
     CHECK_NEAR(weightOf(breastplate, "Soft_LBreast"), 0.0f, 1e-6f);
     CHECK_NEAR(weightOf(breastplate, "SmpBrsGravity00"), 0.0f, 1e-6f);
     CHECK_NEAR(weightOf(breastplate, "NPC L Breast"), 0.0f, 1e-6f);
-    CHECK_NEAR(weightOf(breastplate, "NPC Spine2 [Spn2]"), 0.70f, 1e-5f);
+    CHECK_NEAR(weightOf(breastplate, "NPC Spine2 [Spn2]"), 0.60f, 1e-5f);
+    CHECK_NEAR(weightOf(breastplate, "NPC Pelvis [Pelv]"), 0.40f, 1e-5f);
 }
 
 TEST(CopySoftbodyPhysicsReferences_PreservesOutfitSmpOnBodylessNif) {
