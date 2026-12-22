@@ -8,6 +8,9 @@
 #include <fstream>
 #include <ExtraData.hpp>
 #include <limits>
+#include <map>
+#include <set>
+#include <unordered_map>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -375,23 +378,34 @@ namespace {
         nifly::MatTransform globalToSkin;
         if (!nif.GetShapeTransformGlobalToSkin(shape, globalToSkin))
             globalToSkin = nifly::MatTransform();
+
+        // Only retain source bones that actually own vertex weights. NIFs can have stale/empty entries
+        // in their bone list; requiring a bind matrix for an unused entry would reject an otherwise valid mesh.
+        std::set<std::string> usedBones;
         for (std::uint32_t b = 0; b < oldBones.size(); ++b) {
-            nifly::MatTransform skinToBone;
-            if (!nif.GetShapeTransformSkinToBone(shape, b, skinToBone)) continue;
-            globalToBone[oldBones[b]] = skinToBone.ComposeTransforms(globalToSkin);
             std::unordered_map<std::uint16_t, float> weights;
             nif.GetShapeBoneWeights(shape, b, weights);
-            for (const auto& [vertex, weight] : weights)
+            if (weights.empty()) continue;
+
+            nifly::MatTransform skinToBone;
+            if (!nif.GetShapeTransformSkinToBone(shape, b, skinToBone))
+                throw std::runtime_error("weighted source bone has no Skin-to-Bone transform: " +
+                                         shape->name.get() + " / " + oldBones[b]);
+            globalToBone[oldBones[b]] = skinToBone.ComposeTransforms(globalToSkin);
+            usedBones.insert(oldBones[b]);
+
+            for (const auto& [vertex, weight] : weights) {
                 if (vertex < own.size() && weight > 0.0f)
                     own[vertex].emplace_back(oldBones[b], weight);
+            }
         }
+        if (usedBones.empty()) return false;
 
         std::set<std::string> bodyBoneSet(options.sourceBodyBones.begin(), options.sourceBodyBones.end());
         bodyBoneSet.insert(assets.body.bones.begin(), assets.body.bones.end());
         const auto isBody = [&](const std::string& bone) { return bodyBoneSet.contains(bone); };
 
         std::vector<BoneWeights> mixed(verts.size());
-        std::set<std::string> usedBones(oldBones.begin(), oldBones.end());
         for (std::size_t i = 0; i < verts.size(); ++i) {
             const float distance = assets.bodyIndex.NearestDistance(verts[i]);
             if (distance > kWeightFollowFar) {
@@ -457,14 +471,25 @@ namespace {
                 if (found == boneIds.end()) continue;
                 ids.push_back(static_cast<std::uint8_t>(found->second));
                 values.push_back(weight);
-                if (weight > 0.0f) perBone[found->second][static_cast<std::uint16_t>(i)] = weight;
+                if (weight > 0.0f)
+                    perBone[found->second][static_cast<std::uint16_t>(i)] = weight;
             }
-            nif.SetShapeVertWeights(shapeName, static_cast<std::uint16_t>(i), ids, values);
+            if (shape->HasType<nifly::BSTriShape>()) {
+                nif.SetShapeVertWeights(shapeName, static_cast<std::uint16_t>(i), ids, values);
+            }
+        }
+
+        // SetShapeVertWeights is the Skyrim SE BSTriShape path. Older NiTriShape meshes store weights in
+        // NiSkinData by bone, so write their per-bone maps through the matching API.
+        if (!shape->HasType<nifly::BSTriShape>()) {
+            for (std::uint32_t b = 0; b < newBones.size(); ++b)
+                nif.SetShapeBoneWeights(shapeName, b, perBone[b]);
         }
 
         for (std::uint32_t b = 0; b < newBones.size(); ++b) {
             nifly::MatTransform skinToBone;
-            nif.GetShapeTransformSkinToBone(shape, b, skinToBone);
+            if (!nif.GetShapeTransformSkinToBone(shape, b, skinToBone))
+                throw std::runtime_error("rewritten bone has no Skin-to-Bone transform: " + shapeName + " / " + newBones[b]);
             nifly::BoundingSphere bounds;
             if (!perBone[b].empty()) {
                 for (const auto& [vertex, weight] : perBone[b])
