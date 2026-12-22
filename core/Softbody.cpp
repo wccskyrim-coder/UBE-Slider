@@ -864,6 +864,16 @@ namespace {
             weights = NormalizeSoftbodyBoneWeights(weights);
         if (const auto error = ValidateSoftbodyBoneWeights(readBackBones, readBackWeights); !error.empty())
             throw std::runtime_error("GT Softbody weights failed read-back validation for " + shapeName + ": " + error);
+        for (std::size_t vertex = 0; vertex < mixed.size(); ++vertex) {
+            if (readBackWeights[vertex].size() != mixed[vertex].size())
+                throw std::runtime_error("vertex-side skin influence count changed during write: " + shapeName);
+            for (const auto& [bone, expectedWeight] : mixed[vertex]) {
+                const auto actual = std::ranges::find(readBackWeights[vertex], bone,
+                                                      &std::pair<std::string, float>::first);
+                if (actual == readBackWeights[vertex].end() || std::abs(actual->second - expectedWeight) > 0.001f)
+                    throw std::runtime_error("vertex-side skin weight changed during write: " + shapeName + " / " + bone);
+            }
+        }
 
         nif.UpdateSkinPartitions(shape);
 
