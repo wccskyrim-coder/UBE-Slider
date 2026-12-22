@@ -1,5 +1,7 @@
 #include "Pipeline.h"
 
+#include <ExtraData.hpp>
+
 #include "Seh.h"
 
 #include <algorithm>
@@ -63,6 +65,39 @@ namespace UBEComp::Pipeline {
         bool There(const Env& env, const std::string& name) {
             const fs::path rel = fs::path("meshes") / fs::path(name);
             return Logic::PickGenerated(rel.filename().string(), env.list(rel.parent_path())).has_value();
+        }
+
+        std::string BodyTriReference(const fs::path& nifPath) {
+            nifly::NifFile nif;
+            if (nif.Load(nifPath) != 0)
+                throw std::runtime_error("cannot inspect BODYTRI on " + PathText(nifPath));
+            std::string value;
+            auto& header = nif.GetHeader();
+            for (std::uint32_t i = 0; i < header.GetNumBlocks(); ++i) {
+                auto* owner = header.GetBlock<nifly::NiObjectNET>(i);
+                if (!owner) continue;
+                for (const auto& ref : owner->extraDataRefs) {
+                    auto* extra = header.GetBlock<nifly::NiStringExtraData>(ref);
+                    if (!extra || extra->name.get() != "BODYTRI") continue;
+                    const auto candidate = extra->stringData.get();
+                    if (candidate.empty()) continue;
+                    if (!value.empty() && value != candidate)
+                        throw std::runtime_error("NIF has conflicting BODYTRI paths: " + value + " and " + candidate);
+                    value = candidate;
+                }
+            }
+            return value;
+        }
+
+        fs::path ResolveBodyTri(const Env& env, const std::string& relative) {
+            if (relative.empty()) return {};
+            const fs::path rel(relative);
+            if (rel.is_absolute() || std::ranges::any_of(rel, [](const fs::path& part) { return part == ".."; }))
+                throw std::runtime_error("unsafe BODYTRI path in source NIF: " + relative);
+            const auto resolved = env.resolve(fs::path("meshes") / rel);
+            if (resolved.empty() || !fs::is_regular_file(resolved))
+                throw std::runtime_error("source NIF BODYTRI is not available as a loose file: " + relative);
+            return resolved;
         }
     }
 
@@ -212,6 +247,7 @@ namespace UBEComp::Pipeline {
         // Shapes for the "already UBE" and 3BA-evidence checks.
         std::vector<Logic::ShapeInfo> shapes;
         bool alreadyUbe = false;
+        std::string sourceBodyTri;
         std::string error;
         if (!Guarded(
                 [&] {
@@ -221,30 +257,36 @@ namespace UBEComp::Pipeline {
                         shapes.push_back({s->name.get(), s->GetNumVertices()});
                         std::string tex;
                         nif.GetTextureSlot(s, tex, 0);
-                        // A body texture that is no built-in 3BA part is a UBE body (centroid irrelevant here).
+                        // A body texture that is no built-in 3BA part is an already-UBE mesh.
                         if (ubeconv::IsBodyTexture(tex) && ubeconv::ClassifyTexture(tex, 0.0f) == ubeconv::PartKind::Armor)
                             alreadyUbe = true;
                     }
+                    if (alreadyUbe && env.softbodyAssets)
+                        sourceBodyTri = BodyTriReference(source);
                 },
                 error)) {
             r.outcome = Outcome::Failed;
             r.detail += error;
             return r;
         }
-        if (alreadyUbe) {
+        if (alreadyUbe && !env.softbodyAssets) {
             r.outcome = Outcome::AlreadyUbe;
             return r;
         }
-        if (!Logic::Has3BAEvidence(shapes, {}) && !(project && project->evidence)) {
+        if (!alreadyUbe && !Logic::Has3BAEvidence(shapes, {}) && !(project && project->evidence)) {
             if (!env.convertUnknown) {
                 r.outcome = Outcome::Unknown3BA;  // not recorded: switching bConvertUnknown on later converts it
                 return r;
             }
             r.detail += "no 3BA evidence, assumed 3BA; ";
         }
-        if (!env.assets) {
+        if (!alreadyUbe && !env.assets) {
             r.outcome = Outcome::Failed;
             r.detail += "conversion references not loaded";
+            return r;
+        }
+        if (alreadyUbe && !env.softbodyAssets) {
+            r.outcome = Outcome::AlreadyUbe;
             return r;
         }
 
@@ -286,8 +328,22 @@ namespace UBEComp::Pipeline {
             const auto finalMesh = env.writeMeshes / fs::path(files[i]);
             const auto stage1Mesh = Tmp(finalMesh);
             const auto stage1Tri = Tmp(tri);
-            if (!Guarded([&] { r.report = ubeconv::Convert(*env.assets, source, stage1Mesh, stage1Tri, options); },
-                         error)) {
+            if (alreadyUbe) {
+                if (!Guarded([&] {
+                        fs::copy_file(source, stage1Mesh, fs::copy_options::overwrite_existing);
+                        const auto priorTri = ResolveBodyTri(env, sourceBodyTri);
+                        if (priorTri.empty())
+                            ubeconv::WriteTri(stage1Tri, {});
+                        else
+                            fs::copy_file(priorTri, stage1Tri, fs::copy_options::overwrite_existing);
+                    }, error)) {
+                    removeTemps();
+                    r.outcome = Outcome::Failed;
+                    r.detail += "cannot stage already-UBE mesh for GT Softbody: " + error;
+                    return r;
+                }
+            } else if (!Guarded([&] { r.report = ubeconv::Convert(*env.assets, source, stage1Mesh, stage1Tri, options); },
+                               error)) {
                 removeTemps();
                 r.outcome = Outcome::Failed;
                 r.detail += error;
