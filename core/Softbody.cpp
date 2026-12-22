@@ -626,6 +626,60 @@ namespace {
             nif.SetShapeBoneBounds(shapeName, b, bounds);
         }
         nif.UpdateSkinPartitions(shape);
+
+        // A rigid-body fold changes both BSTriShape vertex weights and NiSkinData tables.
+        // Read both back and reject a stale partition rather than saving a half-folded body.
+        for (std::uint32_t bone = 0; bone < bones.size(); ++bone) {
+            std::unordered_map<std::uint16_t, float> vertexWeights;
+            nif.GetShapeBoneWeights(shape, bone, vertexWeights);
+            if (vertexWeights.size() != perBone[bone].size())
+                throw std::runtime_error("rigid-fold vertex weight count mismatch: " + shapeName + " / " + bones[bone]);
+            for (const auto& [vertex, expectedWeight] : perBone[bone]) {
+                const auto it = vertexWeights.find(vertex);
+                if (it == vertexWeights.end() || std::abs(it->second - expectedWeight) > 0.001f)
+                    throw std::runtime_error("rigid-fold vertex weight mismatch: " + shapeName + " / " + bones[bone]);
+            }
+        }
+
+        auto* skinInst = nif.GetHeader().GetBlock<nifly::NiSkinInstance>(shape->SkinInstanceRef());
+        auto* skinData = skinInst ? nif.GetHeader().GetBlock<nifly::NiSkinData>(skinInst->dataRef) : nullptr;
+        auto* skinPartition = skinInst ? nif.GetHeader().GetBlock<nifly::NiSkinPartition>(skinInst->skinPartitionRef) : nullptr;
+        if (!skinData || !skinPartition || skinData->numBones != bones.size() ||
+            skinData->bones.size() != bones.size() ||
+            skinPartition->numPartitions != skinPartition->partitions.size() ||
+            skinPartition->partitions.empty())
+            throw std::runtime_error("rigid-fold skin data or partition is incomplete: " + shapeName);
+
+        for (std::size_t bone = 0; bone < bones.size(); ++bone) {
+            std::unordered_map<std::uint16_t, float> stored;
+            for (const auto& weight : skinData->bones[bone].vertexWeights) {
+                if (weight.index >= vertexCount || !std::isfinite(weight.weight) || weight.weight < 1e-4f)
+                    throw std::runtime_error("rigid-fold NiSkinData contains an invalid weight: " + shapeName);
+                stored.emplace(weight.index, weight.weight);
+            }
+            if (skinData->bones[bone].numVertices != skinData->bones[bone].vertexWeights.size() ||
+                stored.size() != perBone[bone].size())
+                throw std::runtime_error("rigid-fold NiSkinData weight count mismatch: " + shapeName);
+            for (const auto& [vertex, expectedWeight] : perBone[bone]) {
+                const auto it = stored.find(vertex);
+                if (it == stored.end() || std::abs(it->second - expectedWeight) > 0.001f)
+                    throw std::runtime_error("rigid-fold NiSkinData weight mismatch: " + shapeName);
+            }
+        }
+
+        for (const auto& part : skinPartition->partitions) {
+            if (part.numBones != part.bones.size() || part.numBones > 80 ||
+                part.numVertices != part.vertexMap.size() ||
+                part.numVertices != part.boneIndices.size() ||
+                part.numVertices != part.vertexWeights.size())
+                throw std::runtime_error("rigid-fold partition counts are inconsistent: " + shapeName);
+            for (const auto bone : part.bones)
+                if (bone >= bones.size())
+                    throw std::runtime_error("rigid-fold partition references an unknown bone: " + shapeName);
+            for (const auto vertex : part.vertexMap)
+                if (vertex >= vertexCount)
+                    throw std::runtime_error("rigid-fold partition vertex map is out of range: " + shapeName);
+        }
     }
 
     std::set<std::string> DetectRigidArmorShapes(nifly::NifFile& nif, const SoftbodyAssets& assets) {
