@@ -14,6 +14,7 @@ add_library(ubeconv STATIC
     core/Formats.cpp
     core/Interp.cpp
     core/Mesh.cpp
+    core/Softbody.cpp
     core/Convert.cpp
     core/Compare.cpp
     core/UVMatch.cpp
