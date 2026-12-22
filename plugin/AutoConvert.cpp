@@ -234,6 +234,7 @@ namespace UBEComp::AutoConvert {
                                  loaded ? "BodySlide-built femalebody_tangent_0/1.nif or .tri is missing" :
                                           "profile load failed: " + softbodyError,
                                  "; ordinary UBE conversion remains enabled");
+                    g_softbodyRequested = false;
                     Notify("UBE Slider: GT Softbody profile not ready - using ordinary UBE conversion");
                 }
             }
