@@ -147,3 +147,30 @@ The code now has unit coverage for morph-surface concatenation, TRI overlay beha
 - Run `softbody-audit` against the supplied BodySlide folder and built `_0/_1` NIFs.
 - Convert representative armor sets with and without `BaseShape`, including one UBE-native addon; inspect the resulting SkinInstance, bone list, bind transforms, partition maps, BODYTRI, and XML reference.
 - Verify in game that breast/belly/pelvis dynamic bones remain active under both player and mapped female NPCs, including when a full-body outfit removes `BaseShape`.
+
+
+## Skin palette and partition validation hardening
+
+The garment skin-weight transfer now normalizes each vertex before building the output bone palette:
+- Duplicate influences for the same bone are merged.
+- Negative and non-finite weights are rejected.
+- Influences below the NIF skin-data write threshold are removed.
+- The four strongest influences are retained and normalized to a sum of 1.
+- Rigid breast plates fold GT Softbody breast/support/gravity influences to Spine2 only when Stage 1 identifies the shape as rigid; ordinary soft garments retain those dynamic influences.
+
+The output palette is rebuilt by resolving every bone name to a real `NiNode` block. Target body bones use the GT Softbody body's Global-to-Bone bind transform; garment-only bones keep their source Global-to-Bone transform converted into the garment's Skin coordinate system. The original garment Global-to-Skin transform is retained.
+
+For Skyrim `BSTriShape`, both weight representations are written:
+- The per-vertex `BSTriShape` weight stream.
+- The per-bone `NiSkinData::BoneData::vertexWeights` tables.
+
+This is required because nifly's `UpdateSkinPartitions` rebuilds the Skyrim skin partition from `NiSkinData`, while the game mesh also carries the per-vertex stream. The converter now checks that the two representations agree before saving.
+
+After rebuilding, the converter validates:
+- Bone names and node block IDs round-trip in the same palette order.
+- Global-to-Skin and every Skin-to-Bone matrix remain unchanged from the expected transforms.
+- Per-vertex weights are finite, non-negative, normalized, unique by bone, and at most four influences.
+- NiSkinData weight tables match the expected per-vertex values.
+- Every partition has consistent vertex, bone, weight, and mapping counts; local bone indices map into the Shape palette, partition bone counts stay within Skyrim SE's 80-bone partition limit, and triangle-to-partition assignments are valid.
+
+Unit tests cover duplicate-weight merging, tiny-weight pruning, four-influence truncation and normalization, invalid-number rejection, and invalid bone/weight data. These checks do not replace an in-game FSMP test, but they prevent structurally inconsistent skin data from being written.
