@@ -130,3 +130,42 @@ TEST(MergeTriShapes_AppendsNewShapesAndRejectsDuplicateBaseShapes) {
     }
     CHECK(threw);
 }
+
+TEST(RemapTriShapeVertices_FiltersAndCompactsBodyMorphIndices) {
+    const std::vector<TriShape> shapes{
+        {"BaseShape", {
+            {"Breasts", {{{0, Vector3(1, 0, 0)}, {2, Vector3(0, 1, 0)}, {3, Vector3(0, 0, 1)}}}},
+            {"Belly", {{{1, Vector3(0, 2, 0)}, {3, Vector3(0, 0, 2)}}}}
+        }},
+        {"Armor", {{"Breasts", {{{0, Vector3(9, 0, 0)}}}}}
+    };
+    const std::vector<std::int32_t> keep{0, -1, 1, 2, -1};
+    const auto remapped = RemapTriShapeVertices(shapes, "BaseShape", keep);
+    CHECK(remapped.size() == 2);
+    CHECK(remapped[0].morphs[0].diff.size() == 3);
+    CHECK_NEAR(remapped[0].morphs[0].diff.at(0).x, 1.0f, 1e-6f);
+    CHECK_NEAR(remapped[0].morphs[0].diff.at(1).y, 1.0f, 1e-6f);
+    CHECK_NEAR(remapped[0].morphs[0].diff.at(2).z, 1.0f, 1e-6f);
+    CHECK(remapped[0].morphs[1].diff.size() == 1);
+    CHECK_NEAR(remapped[0].morphs[1].diff.at(2).z, 2.0f, 1e-6f);
+    CHECK_NEAR(remapped[1].morphs[0].diff.at(0).x, 9.0f, 1e-6f);
+}
+
+TEST(RemapTriShapeVertices_RejectsOutOfRangeAndMissingShapes) {
+    const std::vector<TriShape> shapes{{"BaseShape", {{"Breasts", {{{3, Vector3(1, 0, 0)}}}}}}};
+    bool outOfRange = false;
+    try {
+        (void)RemapTriShapeVertices(shapes, "BaseShape", {0, 1});
+    } catch (const std::runtime_error&) {
+        outOfRange = true;
+    }
+    CHECK(outOfRange);
+
+    bool missing = false;
+    try {
+        (void)RemapTriShapeVertices(shapes, "Armor", {0, 1, 2, 3});
+    } catch (const std::runtime_error&) {
+        missing = true;
+    }
+    CHECK(missing);
+}
