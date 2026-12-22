@@ -115,3 +115,35 @@ It builds two separate concatenated point clouds:
 These merged clouds intentionally contain only points, normals, and morph deltas. They are not skinning rigs; bone lists, weights, and per-bone matrices are deliberately not merged across Shapes. The loader verifies the main Softbody reference/target topology and same-index base positions, and rejects target slider names that are not represented by the reference surfaces. Reference-only sliders are preserved as a separate list, rather than incorrectly requiring them to exist in the target OSP; this is where the reference-side Boobs Squeeze morph belongs.
 
 This is a profile/data-loading foundation only. It does not yet change game meshes or publish converted outfits.
+
+
+## Second-stage conversion implementation
+
+The converter now treats a GT Softbody body as a dedicated second-stage target after the existing 3BA-to-UBE conversion. It can also run this second stage on meshes already stored in the `!UBE\\` namespace, which is needed for UBE-native armor addons.
+
+The second stage:
+- Replaces `BaseShape` only when the incoming mesh still contains it, using the matching BodySlide-built `femalebody_tangent_0/1.nif`.
+- Replaces the four GT Softbody auxiliary collision/skin Shapes and helper Shapes only when the body is present. Auxiliary SkinInstance classes and partitions are preserved from the GT Softbody build; the main `BaseShape` alone adopts the incoming body partition-slot IDs.
+- Transfers Softbody main-body bone weights onto body-weighted garment vertices, retaining non-body garment bones and using the GT Softbody bind transforms for target body bones. It deliberately does not run the old rigid-breast fold-to-Spine2 operation in Softbody mode.
+- Transfers reference-surface Morphs onto clothing and retained hand/foot Shapes, with the hidden `Soft To DefaultUBE` coordinate-mapping Morph excluded from garment TRI output. Reference-only garment Morphs such as `Boobs Squeeze` remain eligible.
+- Preserves the existing TRI and merges by Shape/Morph name. GT Softbody body TRI sections replace the corresponding body sections; same-named garment Morphs are replaced while unrelated Stage-1 Morphs are kept.
+- Copies the `HDT Skinned Mesh Physics Object` reference from the built GT Softbody body, including the bodyless-outfit case, and imports the GT Softbody skeleton hierarchy when the body Shape was zapped.
+
+Skin-space handling is strict: skinned Shapes with no stored Global-to-Skin matrix must have that matrix calculated from their Skin-to-Bone transforms and node hierarchy. Failure to calculate it is a conversion error; it is never silently treated as identity. This applies to shared `GlobalVerts`/morph-space calculations and to Softbody garment weight transfer.
+
+## NPC and figure morph targeting
+
+When the GT Softbody profile and both built body weight variants plus body TRI are present, FigureTable is constructed with:
+- GT Softbody `Softbody` target geometry and target Morphs,
+- the 3BA source body and source Morphs,
+- the reference `Soft To DefaultUBE` mapping Morph to locate the reference surface in standard UBE space.
+
+This prevents standard UBE vertex/Morph deltas from being written directly to GT Softbody body vertices. The ordinary UBE FigureTable remains the fallback when the Softbody build is not configured. Custom mapped UBE races are eligible for the Softbody FigureTable when their race pointer is in the configured source-to-UBE mapping.
+
+## Validation still required
+
+The code now has unit coverage for morph-surface concatenation, TRI overlay behavior, and a synthetic 3BA-to-GT-Softbody FigureTable solve. NIF file-writing and runtime behavior still require validation against real BodySlide outputs:
+- Build the updated Windows branch and run all unit tests.
+- Run `softbody-audit` against the supplied BodySlide folder and built `_0/_1` NIFs.
+- Convert representative armor sets with and without `BaseShape`, including one UBE-native addon; inspect the resulting SkinInstance, bone list, bind transforms, partition maps, BODYTRI, and XML reference.
+- Verify in game that breast/belly/pelvis dynamic bones remain active under both player and mapped female NPCs, including when a full-body outfit removes `BaseShape`.
