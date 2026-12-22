@@ -169,8 +169,10 @@ namespace UBEComp::AutoConvert {
                     [&] {
                         nifly::NifFile nif;
                         if (nif.Load(file) != 0) throw std::runtime_error("cannot load");
-                        auto* shape = ubeconv::FindShape(nif, g_assets->torso.shape);
-                        if (!shape) throw std::runtime_error("shape " + g_assets->torso.shape + " missing");
+                        const auto& expectedBody = g_softbodyAssets ? g_softbodyAssets->body : g_assets->torso;
+                        const std::string shapeName = g_softbodyAssets ? "Softbody" : g_assets->torso.shape;
+                        auto* shape = ubeconv::FindShape(nif, shapeName);
+                        if (!shape) throw std::runtime_error("shape " + shapeName + " missing");
                         built = ubeconv::GlobalVerts(nif, shape);
                     },
                     error);
@@ -179,8 +181,9 @@ namespace UBEComp::AutoConvert {
                     continue;
                 }
                 // The project's own slider values (SkinnyMorph, NipplesShowUp) apply in a zeroed build too.
-                if (!Logic::IsZeroedBuild(built, ubeconv::DefaultShape(g_assets->torso, variant), 0.05f)) {
-                    logger::warn("AutoConvert: {} is not a zeroed build; build the UBE body with the Zeroed Sliders "
+                const auto& expectedBody = g_softbodyAssets ? g_softbodyAssets->body : g_assets->torso;
+                if (!Logic::IsZeroedBuild(built, ubeconv::DefaultShape(expectedBody, variant), 0.05f)) {
+                    logger::warn("AutoConvert: {} is not a zeroed build; build the active UBE/GT Softbody body with the Zeroed Sliders "
                                  "preset and Build Morphs, or converted armor will not fit",
                                  PathText(file));
                     Notify("UBE Slider: UBE body not built with Zeroed Sliders + Morphs - converted armor may not fit");
