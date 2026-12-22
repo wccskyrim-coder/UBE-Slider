@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <fstream>
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -221,6 +222,249 @@ std::unique_ptr<SoftbodyAssets> LoadSoftbodyAssets(const std::vector<fs::path>& 
     assets->targetIndex = PointIndex(assets->targetSurface.base);
     assets->referenceIndex = PointIndex(assets->referenceSurface.base);
     return assets;
+}
+
+
+
+
+namespace {
+    constexpr std::uint32_t kHiddenFlag = 1;
+    constexpr std::array<const char*, 7> kSoftbodyExtraShapes{
+        "Box001", "Box002", "VirtualGround", "body_brs", "body_butt", "body_VaginaOut", "body_rigid"};
+
+    nifly::NiShape* FindUniqueShape(nifly::NifFile& nif, const std::string& name, bool required = true) {
+        nifly::NiShape* found = nullptr;
+        for (auto* shape : nif.GetShapes()) {
+            if (shape->name.get() != name) continue;
+            if (found) throw std::runtime_error("NIF contains duplicate Shape name: " + name);
+            found = shape;
+        }
+        if (!found && required) throw std::runtime_error("NIF is missing Shape: " + name);
+        return found;
+    }
+
+    void TakePlace(nifly::NifFile& nif, nifly::NiShape* shape, nifly::NiShape* old) {
+        auto* root = nif.GetRootNode();
+        auto* parent = nif.GetParentNode(old);
+        if (root && parent) {
+            const auto id = nif.GetBlockID(shape), oldId = nif.GetBlockID(old);
+            for (std::uint32_t i = 0; i < root->childRefs.GetSize(); ++i) {
+                if (root->childRefs.GetBlockRef(i) == id) {
+                    root->childRefs.RemoveBlockRef(i);
+                    break;
+                }
+            }
+            for (std::uint32_t i = 0; i < parent->childRefs.GetSize(); ++i) {
+                if (parent->childRefs.GetBlockRef(i) == oldId) {
+                    parent->childRefs.SetBlockRef(i, id);
+                    break;
+                }
+            }
+        }
+        nif.DeleteShape(old);
+    }
+
+    struct BodySlots {
+        std::vector<std::uint16_t> ids;
+        std::uint16_t main = 32;
+    };
+
+    BodySlots ReadBodySlots(nifly::NifFile& nif, nifly::NiShape* shape) {
+        BodySlots slots;
+        if (!shape) return slots;
+        nifly::NiVector<nifly::BSDismemberSkinInstance::PartitionInfo> info;
+        std::vector<int> triParts;
+        if (!nif.GetShapePartitions(shape, info, triParts) || info.empty()) return slots;
+        std::vector<std::size_t> counts(info.size());
+        for (const int part : triParts)
+            if (part >= 0 && static_cast<std::size_t>(part) < counts.size())
+                ++counts[static_cast<std::size_t>(part)];
+        for (const auto& part : info) slots.ids.push_back(part.partID);
+        if (!slots.ids.empty()) {
+            const auto largest = std::ranges::max_element(counts);
+            if (largest != counts.end()) slots.main = slots.ids[static_cast<std::size_t>(largest - counts.begin())];
+        }
+        return slots;
+    }
+
+    void AdoptBodySlots(nifly::NifFile& nif, nifly::NiShape* shape, const BodySlots& bodySlots) {
+        nifly::NiVector<nifly::BSDismemberSkinInstance::PartitionInfo> info;
+        std::vector<int> triParts;
+        if (!nif.GetShapePartitions(shape, info, triParts)) return;
+        std::vector<std::uint16_t> slots;
+        for (const auto& part : info) slots.push_back(part.partID);
+        const auto adopted = AdoptPartitionSlots(slots, bodySlots.ids, bodySlots.main);
+        if (adopted == slots) return;
+        for (std::size_t i = 0; i < info.size(); ++i) info[i].partID = adopted[i];
+        nif.SetShapePartitions(shape, info, triParts);
+        nif.UpdateSkinPartitions(shape);
+    }
+
+    void ReplaceShapeFromBody(nifly::NifFile& destination, nifly::NifFile& source,
+                              const std::string& sourceName, const std::string& destinationName,
+                              const BodySlots& bodySlots, bool adoptSlots) {
+        auto* from = FindUniqueShape(source, sourceName);
+        auto* existing = FindUniqueShape(destination, destinationName, false);
+        auto* cloned = destination.CloneShape(from, destinationName, &source);
+        if (!cloned) throw std::runtime_error("failed to clone GT Softbody Shape: " + sourceName);
+        if (existing) TakePlace(destination, cloned, existing);
+        if (adoptSlots) AdoptBodySlots(destination, cloned, bodySlots);
+    }
+
+    void CopyPhysicsXmlReference(nifly::NifFile& destination, nifly::NifFile& source) {
+        auto& dstHeader = destination.GetHeader();
+        auto& srcHeader = source.GetHeader();
+
+        // Remove stale links first. The new body owns the authoritative GT Softbody XML path.
+        for (std::uint32_t i = 0; i < dstHeader.GetNumBlocks(); ++i) {
+            auto* owner = dstHeader.GetBlock<nifly::NiObjectNET>(i);
+            if (!owner) continue;
+            for (auto& ref : owner->extraDataRefs) {
+                auto* extra = dstHeader.GetBlock<nifly::NiStringExtraData>(ref);
+                if (extra && extra->name.get() == "HDT Skinned Mesh Physics Object") ref.Clear();
+            }
+        }
+        destination.DeleteUnreferencedBlocks<nifly::NiStringExtraData>();
+
+        std::size_t copied = 0;
+        for (std::uint32_t i = 0; i < srcHeader.GetNumBlocks(); ++i) {
+            auto* owner = srcHeader.GetBlock<nifly::NiObjectNET>(i);
+            if (!owner) continue;
+            for (const auto& ref : owner->extraDataRefs) {
+                auto* extra = srcHeader.GetBlock<nifly::NiStringExtraData>(ref);
+                if (!extra || extra->name.get() != "HDT Skinned Mesh Physics Object") continue;
+
+                nifly::NiAVObject* targetOwner = destination.GetRootNode();
+                if (owner == source.GetRootNode()) {
+                    targetOwner = destination.GetRootNode();
+                } else if (auto* srcShape = dynamic_cast<nifly::NiShape*>(owner)) {
+                    const auto targetName = srcShape->name.get() == "Softbody" ? "BaseShape" : srcShape->name.get();
+                    targetOwner = FindUniqueShape(destination, targetName, false);
+                    if (!targetOwner) targetOwner = destination.GetRootNode();
+                } else if (auto* srcNode = dynamic_cast<nifly::NiNode*>(owner)) {
+                    targetOwner = destination.FindBlockByName<nifly::NiNode>(srcNode->name.get());
+                    if (!targetOwner) targetOwner = destination.GetRootNode();
+                }
+                if (!targetOwner) throw std::runtime_error("destination NIF has no root node for Softbody physics XML");
+
+                auto clonedObject = extra->Clone();
+                auto cloned = std::unique_ptr<nifly::NiStringExtraData>(
+                    static_cast<nifly::NiStringExtraData*>(clonedObject.release()));
+                destination.CloneChildren(cloned.get(), &source);
+                destination.AssignExtraData(targetOwner, std::move(cloned));
+                ++copied;
+            }
+        }
+        if (copied == 0)
+            throw std::runtime_error("built GT Softbody NIF has no 'HDT Skinned Mesh Physics Object' XML reference");
+    }
+
+    TriShape SoftbodyMorphsFor(nifly::NifFile& nif, nifly::NiShape* shape,
+                               const SoftbodyAssets& assets, const SoftbodyConvertOptions& options) {
+        const auto verts = GlobalVerts(nif, shape);
+        std::vector<std::vector<PointIndex::Hit>> hits(verts.size());
+        for (std::size_t i = 0; i < verts.size(); ++i) {
+            if (assets.referenceIndex.NearestDistance(verts[i]) <= options.maxMorphDistance)
+                hits[i] = assets.referenceIndex.Query(verts[i], options.k);
+        }
+
+        TriShape out{shape->name.get(), {}};
+        for (const auto& [name, diff] : assets.referenceSurface.sliders) {
+            TriMorph morph{name, {}};
+            for (std::uint32_t i = 0; i < hits.size(); ++i) {
+                if (hits[i].empty()) continue;
+                const auto delta = Blend(hits[i], diff);
+                if (delta.length() > 1e-5f)
+                    morph.diff[i] = OffsetToSkin(nif, shape, delta);
+            }
+            if (!morph.diff.empty()) out.morphs.push_back(std::move(morph));
+        }
+        return out;
+    }
+
+    std::vector<TriShape> ReadBuiltBodyMorphs(const std::filesystem::path& path, bool bodyPresent) {
+        if (!bodyPresent) return {};
+        auto shapes = ReadTri(path);
+        bool mainFound = false;
+        for (auto& shape : shapes) {
+            if (shape.name == "Softbody") shape.name = "BaseShape";
+            if (shape.name == "BaseShape") mainFound = true;
+        }
+        if (!mainFound)
+            throw std::runtime_error("GT Softbody BodySlide TRI has no Softbody morph shape");
+        return shapes;
+    }
+}  // namespace
+
+
+SoftbodyConvertReport ConvertSoftbody(const SoftbodyAssets& assets,
+                                      const std::filesystem::path& inNif,
+                                      const std::filesystem::path& inTri,
+                                      const std::filesystem::path& outNif,
+                                      const std::filesystem::path& outTri,
+                                      const SoftbodyConvertOptions& options) {
+    if (options.builtBody.empty() || options.builtBodyTri.empty() || options.bodyTriPath.empty())
+        throw std::invalid_argument("Softbody conversion requires builtBody, builtBodyTri, and bodyTriPath");
+
+    nifly::NifFile nif, builtBody;
+    if (nif.Load(inNif) != 0) throw std::runtime_error("cannot load UBE-converted NIF: " + PathText(inNif));
+    if (builtBody.Load(options.builtBody) != 0)
+        throw std::runtime_error("cannot load built GT Softbody body: " + PathText(options.builtBody));
+
+    auto* oldBody = FindUniqueShape(nif, "BaseShape", false);
+    const bool bodyPresent = oldBody != nullptr;
+    BodySlots bodySlots = ReadBodySlots(nif, oldBody);
+
+    SoftbodyConvertReport report;
+    report.referenceOnlyMorphs = assets.referenceOnlySliders.size();
+
+    if (bodyPresent) {
+        ReplaceShapeFromBody(nif, builtBody, "Softbody", "BaseShape", bodySlots, true);
+        report.replacedBody.push_back("BaseShape");
+
+        for (const auto* sourceName : kSoftbodyExtraShapes) {
+            ReplaceShapeFromBody(nif, builtBody, sourceName, sourceName, bodySlots, true);
+            report.addedBodyShapes.push_back(sourceName);
+        }
+        CopyPhysicsXmlReference(nif, builtBody);
+    }
+
+    // Clothing and the retained UBE Hands/Feet surfaces receive GT Softbody's complete reference morph set.
+    std::vector<TriShape> transferred;
+    for (auto* shape : nif.GetShapes()) {
+        const auto name = shape->name.get();
+        if (name == "BaseShape" ||
+            std::ranges::find(kSoftbodyExtraShapes, name) != kSoftbodyExtraShapes.end())
+            continue;
+        const auto kind = ClassifyShape(nif, shape);
+        if (kind != PartKind::Armor && kind != PartKind::Hands && kind != PartKind::Feet) continue;
+        if (shape->GetNumVertices() == 0 || (shape->flags & kHiddenFlag)) continue;
+        auto morphs = SoftbodyMorphsFor(nif, shape, assets, options);
+        if (!morphs.morphs.empty()) {
+            report.morphedShapes.push_back(name);
+            transferred.push_back(std::move(morphs));
+        }
+    }
+
+    auto existingTri = ReadTri(inTri);
+    auto bodyMorphs = ReadBuiltBodyMorphs(options.builtBodyTri, bodyPresent);
+    std::vector<std::string> replaceShapes;
+    if (bodyPresent) {
+        replaceShapes = {"BaseShape", "body_brs", "body_butt", "body_VaginaOut", "body_rigid"};
+    }
+    auto mergedTri = MergeTriShapes(existingTri, bodyMorphs, replaceShapes);
+    mergedTri = MergeTriShapes(mergedTri, transferred);
+    SetBodyTri(nif, options.bodyTriPath);
+
+    if (!outNif.parent_path().empty()) std::filesystem::create_directories(outNif.parent_path());
+    if (!outTri.parent_path().empty()) std::filesystem::create_directories(outTri.parent_path());
+    WriteTri(outTri, mergedTri);
+    std::ofstream stream(outNif, std::ios::binary);
+    if (!stream || nif.Save(stream) != 0)
+        throw std::runtime_error("cannot save Softbody-converted NIF: " + PathText(outNif));
+    stream.close();
+    if (!stream) throw std::runtime_error("write failed: " + PathText(outNif));
+    return report;
 }
 
 }  // namespace ubeconv
