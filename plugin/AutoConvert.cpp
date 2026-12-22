@@ -169,7 +169,6 @@ namespace UBEComp::AutoConvert {
                     [&] {
                         nifly::NifFile nif;
                         if (nif.Load(file) != 0) throw std::runtime_error("cannot load");
-                        const auto& expectedBody = g_softbodyAssets ? g_softbodyAssets->body : g_assets->torso;
                         const std::string shapeName = g_softbodyAssets ? "Softbody" : g_assets->torso.shape;
                         auto* shape = ubeconv::FindShape(nif, shapeName);
                         if (!shape) throw std::runtime_error("shape " + shapeName + " missing");
@@ -186,7 +185,9 @@ namespace UBEComp::AutoConvert {
                     logger::warn("AutoConvert: {} is not a zeroed build; build the active UBE/GT Softbody body with the Zeroed Sliders "
                                  "preset and Build Morphs, or converted armor will not fit",
                                  PathText(file));
-                    Notify("UBE Slider: UBE body not built with Zeroed Sliders + Morphs - converted armor may not fit");
+                    Notify(g_softbodyAssets
+                        ? "UBE Slider: GT Softbody body not built with Zeroed Sliders + Morphs - converted armor may not fit"
+                        : "UBE Slider: UBE body not built with Zeroed Sliders + Morphs - converted armor may not fit");
                     return;
                 }
             }
