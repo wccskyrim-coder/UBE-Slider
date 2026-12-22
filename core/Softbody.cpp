@@ -320,202 +320,60 @@ namespace {
         auto& dstHeader = destination.GetHeader();
         auto& srcHeader = source.GetHeader();
 
-        // Remove stale links first. The new body owns the authoritative GT Softbody XML path.
-        for (std::uint32_t i = 0; i < dstHeader.GetNumBlocks(); ++i) {
-            auto* owner = dstHeader.GetBlock<nifly::NiObjectNET>(i);
-            if (!owner) continue;
-            for (auto& ref : owner->extraDataRefs) {
-                auto* extra = dstHeader.GetBlock<nifly::NiStringExtraData>(ref);
-                if (extra && extra->name.get() == "HDT Skinned Mesh Physics Object") ref.Clear();
-            }
-        }
-        destination.DeleteUnreferencedBlocks<nifly::NiStringExtraData>();
-
-        std::size_t copied = 0;
+        std::vector<std::pair<nifly::NiObjectNET*, nifly::NiStringExtraData*>> references;
         for (std::uint32_t i = 0; i < srcHeader.GetNumBlocks(); ++i) {
             auto* owner = srcHeader.GetBlock<nifly::NiObjectNET>(i);
             if (!owner) continue;
             for (const auto& ref : owner->extraDataRefs) {
                 auto* extra = srcHeader.GetBlock<nifly::NiStringExtraData>(ref);
-                if (!extra || extra->name.get() != "HDT Skinned Mesh Physics Object") continue;
-
-                nifly::NiAVObject* targetOwner = destination.GetRootNode();
-                if (owner == source.GetRootNode()) {
-                    targetOwner = destination.GetRootNode();
-                } else if (auto* srcShape = dynamic_cast<nifly::NiShape*>(owner)) {
-                    const auto targetName = srcShape->name.get() == "Softbody" ? "BaseShape" : srcShape->name.get();
-                    targetOwner = FindUniqueShape(destination, targetName, false);
-                    if (!targetOwner) targetOwner = destination.GetRootNode();
-                } else if (auto* srcNode = dynamic_cast<nifly::NiNode*>(owner)) {
-                    targetOwner = destination.FindBlockByName<nifly::NiNode>(srcNode->name.get());
-                    if (!targetOwner) targetOwner = destination.GetRootNode();
-                }
-                if (!targetOwner) throw std::runtime_error("destination NIF has no root node for Softbody physics XML");
-
-                auto clonedObject = extra->Clone();
-                auto cloned = std::unique_ptr<nifly::NiStringExtraData>(
-                    static_cast<nifly::NiStringExtraData*>(clonedObject.release()));
-                destination.CloneChildren(cloned.get(), &source);
-                destination.AssignExtraData(targetOwner, std::move(cloned));
-                ++copied;
+                if (extra && extra->name.get() == "HDT Skinned Mesh Physics Object")
+                    references.emplace_back(owner, extra);
             }
         }
-        if (copied == 0)
+        if (references.empty())
             throw std::runtime_error("built GT Softbody NIF has no 'HDT Skinned Mesh Physics Object' XML reference");
-    }
 
-    bool TransferSoftbodyWeights(nifly::NifFile& nif, nifly::NiShape* shape,
-                                 const std::vector<Vector3>& verts, const SoftbodyAssets& assets,
-                                 const SoftbodyConvertOptions& options) {
-        const auto shapeName = shape ? shape->name.get() : std::string{};
-        if (!shape || FindUniqueShape(nif, shapeName) != shape)
-            throw std::runtime_error("Softbody weight transfer requires a unique Shape name: " + shapeName);
-
-        std::vector<std::string> oldBones;
-        if (nif.GetShapeBoneList(shape, oldBones) == 0 || oldBones.empty() ||
-            shape->GetNumVertices() != verts.size() || shape->GetNumVertices() > 0xFFFF ||
-            assets.body.bones.empty() || assets.body.weights.size() != assets.body.base.size())
-            return false;
-
-        std::vector<BoneWeights> own(verts.size());
-        std::unordered_map<std::string, nifly::MatTransform> globalToBone;
-        nifly::MatTransform globalToSkin;
-        if (!nif.CalcShapeTransformGlobalToSkin(shape, globalToSkin))
-            throw std::runtime_error("cannot read or calculate Global-to-Skin transform for Softbody garment: " + shape->name.get());
-
-        // Only retain source bones that actually own vertex weights. NIFs can have stale/empty entries
-        // in their bone list; requiring a bind matrix for an unused entry would reject an otherwise valid mesh.
-        std::set<std::string> usedBones;
-        for (std::uint32_t b = 0; b < oldBones.size(); ++b) {
-            std::unordered_map<std::uint16_t, float> weights;
-            nif.GetShapeBoneWeights(shape, b, weights);
-            if (weights.empty()) continue;
-
-            nifly::MatTransform skinToBone;
-            if (!nif.GetShapeTransformSkinToBone(shape, b, skinToBone))
-                throw std::runtime_error("weighted source bone has no Skin-to-Bone transform: " +
-                                         shape->name.get() + " / " + oldBones[b]);
-            globalToBone[oldBones[b]] = skinToBone.ComposeTransforms(globalToSkin);
-            usedBones.insert(oldBones[b]);
-
-            for (const auto& [vertex, weight] : weights) {
-                if (vertex < own.size() && weight > 0.0f)
-                    own[vertex].emplace_back(oldBones[b], weight);
-            }
-        }
-        if (usedBones.empty()) return false;
-
-        std::set<std::string> bodyBoneSet(options.sourceBodyBones.begin(), options.sourceBodyBones.end());
-        bodyBoneSet.insert(assets.body.bones.begin(), assets.body.bones.end());
-        const auto isBody = [&](const std::string& bone) { return bodyBoneSet.contains(bone); };
-
-        std::vector<BoneWeights> mixed(verts.size());
-        for (std::size_t i = 0; i < verts.size(); ++i) {
-            const float distance = assets.bodyIndex.NearestDistance(verts[i]);
-            if (distance > kWeightFollowFar) {
-                mixed[i] = own[i];
-                continue;
-            }
-
-            std::map<std::string, float> blend;
-            for (const auto& hit : assets.bodyIndex.Query(verts[i], options.k)) {
-                if (hit.index >= assets.body.weights.size()) continue;
-                for (const auto& [boneIndex, weight] : assets.body.weights[hit.index]) {
-                    if (boneIndex < assets.body.bones.size())
-                        blend[assets.body.bones[boneIndex]] += hit.weight * weight;
+        // Preserve existing equipment-specific SMP links (hair, hands, TNG, genitals, etc.).
+        // Only skip the GT reference when the same XML path is already present anywhere in the destination.
+        for (const auto& [sourceOwner, extra] : references) {
+            const auto& xmlPath = extra->stringData.get();
+            bool alreadyPresent = false;
+            for (std::uint32_t i = 0; i < dstHeader.GetNumBlocks() && !alreadyPresent; ++i) {
+                auto* owner = dstHeader.GetBlock<nifly::NiObjectNET>(i);
+                if (!owner) continue;
+                for (const auto& ref : owner->extraDataRefs) {
+                    auto* existing = dstHeader.GetBlock<nifly::NiStringExtraData>(ref);
+                    if (existing && existing->name.get() == "HDT Skinned Mesh Physics Object" &&
+                        existing->stringData.get() == xmlPath) {
+                        alreadyPresent = true;
+                        break;
+                    }
                 }
             }
-            const float follow = std::clamp((kWeightFollowFar - distance) /
-                                                (kWeightFollowFar - kWeightFollowNear),
-                                            0.0f, 1.0f);
-            mixed[i] = MixWeights(own[i], BoneWeights(blend.begin(), blend.end()), follow, isBody);
-            for (const auto& [bone, weight] : mixed[i])
-                if (weight > 1e-4f) usedBones.insert(bone);
-        }
+            if (alreadyPresent) continue;
 
-        if (usedBones.size() > 256)
-            throw std::runtime_error("Softbody garment requires more than 256 skin bones: " + shape->name.get());
-        std::vector<std::string> newBones(usedBones.begin(), usedBones.end());
-        std::map<std::string, std::uint16_t> boneIds;
-        for (std::size_t i = 0; i < newBones.size(); ++i)
-            boneIds.emplace(newBones[i], static_cast<std::uint16_t>(i));
-
-        // SetShapeBoneList updates node references and resizes NiSkinData. Restore every bind transform explicitly:
-        // target body transforms for GT body bones, original global->bone transforms for garment-only bones.
-        nif.SetShapeBoneList(shape, newBones);
-        for (std::uint32_t b = 0; b < newBones.size(); ++b) {
-            const auto& name = newBones[b];
-            nifly::MatTransform globalBind;
-            const auto target = std::ranges::find(assets.body.bones, name);
-            if (target != assets.body.bones.end()) {
-                const auto index = static_cast<std::size_t>(target - assets.body.bones.begin());
-                if (index >= assets.body.globalToBone.size())
-                    throw std::runtime_error("GT Softbody body is missing a bind transform for bone: " + name);
-                globalBind = assets.body.globalToBone[index];
-            } else if (const auto it = globalToBone.find(name); it != globalToBone.end()) {
-                globalBind = it->second;
-            } else {
-                throw std::runtime_error("no bind transform is available for garment bone: " + name);
+            nifly::NiAVObject* targetOwner = destination.GetRootNode();
+            if (sourceOwner == source.GetRootNode()) {
+                targetOwner = destination.GetRootNode();
+            } else if (auto* sourceShape = dynamic_cast<nifly::NiShape*>(sourceOwner)) {
+                const auto targetName = sourceShape->name.get() == "Softbody" ? "BaseShape" : sourceShape->name.get();
+                targetOwner = FindUniqueShape(destination, targetName, false);
+                if (!targetOwner) targetOwner = destination.GetRootNode();
+            } else if (auto* sourceNode = dynamic_cast<nifly::NiNode*>(sourceOwner)) {
+                targetOwner = destination.FindBlockByName<nifly::NiNode>(sourceNode->name.get());
+                if (!targetOwner) targetOwner = destination.GetRootNode();
             }
-            const auto skinToBone = globalBind.ComposeTransforms(globalToSkin.InverseTransform());
-            nif.SetShapeTransformSkinToBone(shape, b, skinToBone);
-        }
+            if (!targetOwner)
+                throw std::runtime_error("destination NIF has no root node for Softbody physics XML");
 
-        const auto* skinVertices = nif.GetVertsForShape(shape);
-        if (!skinVertices || skinVertices->size() != mixed.size())
-            throw std::runtime_error("cannot access skin-space vertices after Softbody bone expansion: " + shapeName);
-
-        std::vector<std::unordered_map<std::uint16_t, float>> perBone(newBones.size());
-        for (std::size_t i = 0; i < mixed.size(); ++i) {
-            std::vector<std::uint8_t> ids;
-            std::vector<float> values;
-            for (const auto& [bone, weight] : mixed[i]) {
-                const auto found = boneIds.find(bone);
-                if (found == boneIds.end()) continue;
-                ids.push_back(static_cast<std::uint8_t>(found->second));
-                values.push_back(weight);
-                if (weight > 0.0f)
-                    perBone[found->second][static_cast<std::uint16_t>(i)] = weight;
-            }
-            if (shape->HasType<nifly::BSTriShape>()) {
-                nif.SetShapeVertWeights(shapeName, static_cast<std::uint16_t>(i), ids, values);
-            }
+            auto clonedObject = extra->Clone();
+            auto cloned = std::unique_ptr<nifly::NiStringExtraData>(
+                static_cast<nifly::NiStringExtraData*>(clonedObject.release()));
+            destination.CloneChildren(cloned.get(), &source);
+            destination.AssignExtraData(targetOwner, std::move(cloned));
         }
-
-        // SetShapeVertWeights is the Skyrim SE BSTriShape path. Older NiTriShape meshes store weights in
-        // NiSkinData by bone, so write their per-bone maps through the matching API.
-        if (!shape->HasType<nifly::BSTriShape>()) {
-            for (std::uint32_t b = 0; b < newBones.size(); ++b)
-                nif.SetShapeBoneWeights(shapeName, b, perBone[b]);
-        }
-
-        for (std::uint32_t b = 0; b < newBones.size(); ++b) {
-            nifly::MatTransform skinToBone;
-            if (!nif.GetShapeTransformSkinToBone(shape, b, skinToBone))
-                throw std::runtime_error("rewritten bone has no Skin-to-Bone transform: " + shapeName + " / " + newBones[b]);
-            nifly::BoundingSphere bounds;
-            if (!perBone[b].empty()) {
-                for (const auto& [vertex, weight] : perBone[b])
-                    bounds.center += skinToBone.ApplyTransform((*skinVertices)[vertex]);
-                bounds.center /= static_cast<float>(perBone[b].size());
-                for (const auto& [vertex, weight] : perBone[b])
-                    bounds.radius = std::max(bounds.radius,
-                        bounds.center.DistanceTo(skinToBone.ApplyTransform((*skinVertices)[vertex])));
-            }
-            nif.SetShapeBoneBounds(shapeName, b, bounds);
-        }
-        nif.UpdateSkinPartitions(shape);
-        return true;
     }
 
-    void ImportSoftbodySkeleton(nifly::NifFile& destination, nifly::NifFile& source) {
-        // CloneShape brings the exact source skeleton hierarchy (including GT-only dynamic bones) into the garment NIF.
-        // Delete only the temporary geometry; the hierarchy remains attached to the scene root.
-        auto* sourceShape = FindUniqueShape(source, "Softbody");
-        auto* temporary = destination.CloneShape(sourceShape, "__GT_Softbody_SkeletonImport", &source);
-        if (!temporary) throw std::runtime_error("failed to import GT Softbody skeleton hierarchy");
-        destination.DeleteShape(temporary);
-    }
 
     TriShape SoftbodyMorphsFor(nifly::NifFile& nif, nifly::NiShape* shape,
                                const SoftbodyAssets& assets, const SoftbodyConvertOptions& options) {
