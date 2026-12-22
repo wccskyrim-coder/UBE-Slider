@@ -81,6 +81,9 @@ std::vector<TriShape> ReadTri(const std::filesystem::path& file);
 // Shapes in replaceShapes are replaced wholesale (used when the body geometry itself is replaced).
 std::vector<TriShape> MergeTriShapes(const std::vector<TriShape>& base, const std::vector<TriShape>& overlay,
                                      const std::vector<std::string>& replaceShapes = {});
+std::vector<TriShape> RemapTriShapeVertices(const std::vector<TriShape>& shapes,
+                                          const std::string& shapeName,
+                                          const std::vector<std::int32_t>& oldToNew);
 
 // ---- FaceGen expression morphs of a head part (.tri, "FRTRI003") ----
 struct FaceMorph {
