@@ -866,6 +866,103 @@ namespace {
             throw std::runtime_error("GT Softbody weights failed read-back validation for " + shapeName + ": " + error);
 
         nif.UpdateSkinPartitions(shape);
+
+        // Validate the actual NiSkinData tables used by the Skyrim partition builder, not only
+        // BSTriShape's parallel per-vertex weight stream.
+        auto* skinInst = nif.GetHeader().GetBlock<nifly::NiSkinInstance>(shape->SkinInstanceRef());
+        if (!skinInst)
+            throw std::runtime_error("Softbody garment lost its NiSkinInstance: " + shapeName);
+        auto* skinData = nif.GetHeader().GetBlock<nifly::NiSkinData>(skinInst->dataRef);
+        if (!skinData || skinData->numBones != newBones.size() ||
+            skinData->bones.size() != newBones.size())
+            throw std::runtime_error("Softbody garment NiSkinData bone count does not match its palette: " + shapeName);
+
+        std::vector<BoneWeights> skinDataWeights(mixed.size());
+        for (std::size_t b = 0; b < skinData->bones.size(); ++b) {
+            const auto& boneData = skinData->bones[b];
+            if (!boneData.boneTransform.IsNearlyEqualTo(expectedSkinToBone[b]))
+                throw std::runtime_error("NiSkinData Skin-to-Bone matrix mismatch: " + shapeName + " / " + newBones[b]);
+            if (boneData.numVertices != boneData.vertexWeights.size())
+                throw std::runtime_error("NiSkinData vertex-weight count is inconsistent: " + shapeName + " / " + newBones[b]);
+            for (const auto& weight : boneData.vertexWeights) {
+                if (weight.index >= skinDataWeights.size() || !std::isfinite(weight.weight) ||
+                    weight.weight <= 0.0f || weight.weight < 1e-4f)
+                    throw std::runtime_error("NiSkinData contains an invalid vertex weight: " + shapeName + " / " + newBones[b]);
+                skinDataWeights[weight.index].emplace_back(newBones[b], weight.weight);
+            }
+        }
+        if (const auto error = ValidateSoftbodyBoneWeights(newBones, skinDataWeights); !error.empty())
+            throw std::runtime_error("NiSkinData failed GT Softbody validation for " + shapeName + ": " + error);
+
+        // The per-bone NiSkinData arrays and the vertex-side data must describe the same weights.
+        for (std::size_t vertex = 0; vertex < mixed.size(); ++vertex) {
+            if (mixed[vertex].size() != skinDataWeights[vertex].size())
+                throw std::runtime_error("NiSkinData influence count differs from vertex data: " + shapeName);
+            for (const auto& [bone, expectedWeight] : mixed[vertex]) {
+                const auto it = std::ranges::find(skinDataWeights[vertex], bone, &std::pair<std::string, float>::first);
+                if (it == skinDataWeights[vertex].end() || std::abs(it->second - expectedWeight) > 0.001f)
+                    throw std::runtime_error("NiSkinData weight differs from vertex data: " + shapeName + " / " + bone);
+            }
+        }
+
+        auto* skinPartition = nif.GetHeader().GetBlock<nifly::NiSkinPartition>(skinInst->skinPartitionRef);
+        if (!skinPartition || skinPartition->numPartitions != skinPartition->partitions.size() ||
+            skinPartition->partitions.empty())
+            throw std::runtime_error("Softbody garment has no valid rebuilt NiSkinPartition: " + shapeName);
+
+        for (std::size_t partIndex = 0; partIndex < skinPartition->partitions.size(); ++partIndex) {
+            const auto& part = skinPartition->partitions[partIndex];
+            if (part.numBones != part.bones.size() || part.numBones > 80 ||
+                part.numVertices != part.vertexMap.size() ||
+                part.numVertices != part.boneIndices.size() ||
+                part.numVertices != part.vertexWeights.size())
+                throw std::runtime_error("Softbody garment partition has inconsistent counts: " +
+                                         shapeName + " / partition " + std::to_string(partIndex));
+            for (const auto globalBone : part.bones)
+                if (globalBone >= newBones.size())
+                    throw std::runtime_error("Softbody garment partition references a bone outside its palette: " + shapeName);
+            for (std::size_t localVertex = 0; localVertex < part.vertexMap.size(); ++localVertex) {
+                const auto globalVertex = part.vertexMap[localVertex];
+                if (globalVertex >= mixed.size())
+                    throw std::runtime_error("Softbody garment partition vertex map is out of range: " + shapeName);
+                const auto& ids = part.boneIndices[localVertex];
+                const auto& weights = part.vertexWeights[localVertex];
+                const std::array<std::uint8_t, 4> localIds{ids.i1, ids.i2, ids.i3, ids.i4};
+                const std::array<float, 4> localWeights{weights.w1, weights.w2, weights.w3, weights.w4};
+                float sum = 0.0f;
+                for (std::size_t influence = 0; influence < 4; ++influence) {
+                    const float weight = localWeights[influence];
+                    if (!std::isfinite(weight) || weight < 0.0f)
+                        throw std::runtime_error("Softbody garment partition has a non-finite/negative weight: " + shapeName);
+                    if (weight <= 0.0f) continue;
+                    if (localIds[influence] >= part.bones.size())
+                        throw std::runtime_error("Softbody garment partition has an invalid local bone index: " + shapeName);
+                    const auto globalBone = part.bones[localIds[influence]];
+                    if (globalBone >= newBones.size())
+                        throw std::runtime_error("Softbody garment partition bone index is out of range: " + shapeName);
+                    sum += weight;
+                    const auto it = std::ranges::find(skinDataWeights[globalVertex],
+                                                      newBones[globalBone],
+                                                      &std::pair<std::string, float>::first);
+                    if (it == skinDataWeights[globalVertex].end() || std::abs(it->second - weight) > 0.002f)
+                        throw std::runtime_error("Softbody garment partition weight differs from NiSkinData: " + shapeName);
+                }
+                if (!mixed[globalVertex].empty() && std::abs(sum - 1.0f) > 0.005f)
+                    throw std::runtime_error("Softbody garment partition weights are not normalized: " + shapeName);
+            }
+        }
+
+        std::vector<nifly::BSDismemberSkinInstance::PartitionInfo> dummy;
+        std::vector<int> trianglePartitions;
+        nifly::NiVector<nifly::BSDismemberSkinInstance::PartitionInfo> partitionInfo;
+        if (!nif.GetShapePartitions(shape, partitionInfo, trianglePartitions))
+            throw std::runtime_error("Softbody garment partition mapping cannot be read back: " + shapeName);
+        std::vector<nifly::Triangle> shapeTriangles;
+        if (!shape->GetTriangles(shapeTriangles) || trianglePartitions.size() != shapeTriangles.size())
+            throw std::runtime_error("Softbody garment triangle-to-partition mapping is incomplete: " + shapeName);
+        for (const int part : trianglePartitions)
+            if (part < 0 || static_cast<std::size_t>(part) >= skinPartition->partitions.size())
+                throw std::runtime_error("Softbody garment triangle references an invalid partition: " + shapeName);
         return true;
     }
 
