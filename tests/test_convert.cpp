@@ -725,6 +725,37 @@ TEST(SoftbodyRigidFoldPolicy_IsScopedToDetectedArmorShapes) {
     CHECK(!SoftbodyShapeUsesRigidBreastWeights(rigidShapes, "Skirt"));
 }
 
+TEST(SoftbodyRigidFoldPolicy_NormalGarmentsKeepDynamicBreastWeights) {
+    const std::vector<std::string> rigidShapes{"RigidBreastplate"};
+    const BoneWeights source{
+        {"NPC L Breast", 0.30f},
+        {"Soft_LBreast", 0.20f},
+        {"SmpBrsGravity00", 0.10f},
+        {"NPC Spine2 [Spn2]", 0.10f},
+        {"NPC Pelvis [Pelv]", 0.30f},
+    };
+    const auto convertFor = [&](const std::string& shape) {
+        auto weights = source;
+        if (SoftbodyShapeUsesRigidBreastWeights(rigidShapes, shape))
+            weights = FoldSoftbodyBreastWeights(weights);
+        return NormalizeSoftbodyBoneWeights(weights);
+    };
+    const auto shirt = convertFor("LooseShirt");
+    const auto breastplate = convertFor("RigidBreastplate");
+    const auto weightOf = [](const BoneWeights& weights, const std::string& name) {
+        const auto it = std::ranges::find(weights, name, &std::pair<std::string, float>::first);
+        return it == weights.end() ? 0.0f : it->second;
+    };
+
+    CHECK_NEAR(weightOf(shirt, "Soft_LBreast"), 0.20f, 1e-5f);
+    CHECK_NEAR(weightOf(shirt, "SmpBrsGravity00"), 0.10f, 1e-5f);
+    CHECK_NEAR(weightOf(shirt, "NPC L Breast"), 0.30f, 1e-5f);
+    CHECK_NEAR(weightOf(breastplate, "Soft_LBreast"), 0.0f, 1e-6f);
+    CHECK_NEAR(weightOf(breastplate, "SmpBrsGravity00"), 0.0f, 1e-6f);
+    CHECK_NEAR(weightOf(breastplate, "NPC L Breast"), 0.0f, 1e-6f);
+    CHECK_NEAR(weightOf(breastplate, "NPC Spine2 [Spn2]"), 0.70f, 1e-5f);
+}
+
 TEST(CopySoftbodyPhysicsReferences_PreservesOutfitSmpOnBodylessNif) {
     nifly::NifFile outfit, builtBody;
     outfit.Create(nifly::NiVersion::getSK());
