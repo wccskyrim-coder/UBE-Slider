@@ -1101,6 +1101,15 @@ BoneWeights FoldSoftbodyBreastWeights(const BoneWeights& weights) {
     return FoldSoftbodyBreasts(weights);
 }
 
+bool SoftbodyShapeUsesRigidBreastWeights(const std::vector<std::string>& rigidArmorShapes,
+                                         const std::string& shapeName) {
+    return std::ranges::find(rigidArmorShapes, shapeName) != rigidArmorShapes.end();
+}
+
+void CopySoftbodyPhysicsReferences(nifly::NifFile& destination, nifly::NifFile& builtBody) {
+    CopyPhysicsXmlReference(destination, builtBody);
+}
+
 BoneWeights NormalizeSoftbodyBoneWeights(const BoneWeights& weights) {
     std::map<std::string, float> merged;
     for (const auto& [bone, weight] : weights) {
@@ -1225,7 +1234,8 @@ SoftbodyConvertReport ConvertSoftbody(const SoftbodyAssets& assets,
         if (kind != PartKind::Armor && kind != PartKind::Hands && kind != PartKind::Feet) continue;
         if (shape->GetNumVertices() == 0 || (shape->flags & kHiddenFlag)) continue;
         if (kind == PartKind::Armor && TransferSoftbodyWeights(
-                nif, shape, GlobalVerts(nif, shape), assets, options, !rigidShapes.empty())) {
+                nif, shape, GlobalVerts(nif, shape), assets, options,
+                SoftbodyShapeUsesRigidBreastWeights(report.rigidShapes, name))) {
             report.weightedShapes.push_back(name);
         }
         auto morphs = SoftbodyMorphsFor(nif, shape, assets, options);
