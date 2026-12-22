@@ -227,6 +227,37 @@ std::vector<TriShape> ReadTri(const std::filesystem::path& file) {
     return shapes;
 }
 
+
+std::vector<TriShape> RemapTriShapeVertices(const std::vector<TriShape>& shapes,
+                                            const std::string& shapeName,
+                                            const std::vector<std::int32_t>& oldToNew) {
+    std::vector<TriShape> out = shapes;
+    auto found = out.end();
+    for (auto it = out.begin(); it != out.end(); ++it) {
+        if (it->name != shapeName) continue;
+        if (found != out.end())
+            throw std::runtime_error("duplicate TRI shape while remapping vertices: " + shapeName);
+        found = it;
+    }
+    if (found == out.end())
+        throw std::runtime_error("TRI shape is missing while remapping vertices: " + shapeName);
+
+    for (auto& morph : found->morphs) {
+        SparseDiff remapped;
+        for (const auto& [oldVertex, delta] : morph.diff) {
+            if (oldVertex >= oldToNew.size())
+                throw std::runtime_error("TRI morph index exceeds old vertex count: " + shapeName + " / " + morph.name);
+            const auto newVertex = oldToNew[oldVertex];
+            if (newVertex < -1)
+                throw std::runtime_error("TRI remap contains an invalid negative vertex index");
+            if (newVertex >= 0)
+                remapped[static_cast<std::uint32_t>(newVertex)] = delta;
+        }
+        morph.diff = std::move(remapped);
+    }
+    return out;
+}
+
 std::vector<TriShape> MergeTriShapes(const std::vector<TriShape>& base, const std::vector<TriShape>& overlay,
                                      const std::vector<std::string>& replaceShapes) {
     std::vector<TriShape> out = base;
