@@ -280,9 +280,9 @@ namespace UBEComp::Pipeline {
             }
             r.detail += "no 3BA evidence, assumed 3BA; ";
         }
-        if (!alreadyUbe && !env.assets) {
+        if (!env.assets) {
             r.outcome = Outcome::Failed;
-            r.detail += "conversion references not loaded";
+            r.detail += "UBE conversion references not loaded (the Softbody stage also needs the source UBE bone map)";
             return r;
         }
         if (alreadyUbe && !env.softbodyAssets) {
