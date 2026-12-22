@@ -193,6 +193,41 @@ TEST(MergeBodies_ConcatenatesNormals) {
 }
 
 
+TEST(BuildFigureTable_MapsSourceMorphsIntoGTSoftbodyTarget) {
+    SliderBody target, source, reference, standardUbe;
+    target.shape = "Softbody";
+    target.base = {Vector3(0, 0, 0)};
+    target.sliders["SoftbodyBreasts"][0] = Vector3(0, 0, 1);
+
+    source.shape = "3BA";
+    source.base = {Vector3(0, 0, 0)};
+    source.sliders["Breasts"][0] = Vector3(0, 0, 1);
+
+    reference.shape = "Softbody";
+    reference.base = {Vector3(0, 0, 0)};
+    SparseDiff softToDefaultUbe;
+    softToDefaultUbe[0] = Vector3(0.2f, 0, 0);
+
+    // The hidden Soft To DefaultUBE mapping should point toward standard UBE space.
+    standardUbe.base = {Vector3(0.2f, 0, 0)};
+    const PointIndex standardUbeIndex(standardUbe.base);
+    const float sign = DetectRefSign(reference.base, softToDefaultUbe, standardUbeIndex);
+    CHECK_NEAR(sign, 1.0f, 1e-6f);
+
+    FigureOptions options;
+    options.regularization = 0.01f;
+    options.lo = -2.0f;
+    options.hi = 2.0f;
+    options.k = 1;
+    options.neckWeight = 1.0f;
+    options.neckReach = 0.0f;
+    const auto table = BuildFigureTable(target, source, reference, softToDefaultUbe, sign, options);
+    const auto output = ConvertFigure(table, {{"Breasts", 1.0f}});
+    CHECK(output.contains("SoftbodyBreasts"));
+    CHECK(output.at("SoftbodyBreasts") > 0.9f);
+    CHECK(output.at("SoftbodyBreasts") <= 1.0f);
+}
+
 TEST(MergeMorphSurfaces_CombinesShapeIndicesAndMorphs) {
     SliderBody a, b;
     a.shape = "Softbody";
