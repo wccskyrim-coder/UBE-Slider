@@ -340,8 +340,9 @@ namespace {
     }
 
     std::vector<std::int32_t> DeriveBodyKeepMapFromExisting(
-        nifly::NifFile& destination, nifly::NiShape* existing, nifly::NiShape* targetBody) {
-        const auto targetVerts = GlobalVerts(destination, targetBody);
+        nifly::NifFile& destination, nifly::NiShape* existing,
+        nifly::NifFile& source, nifly::NiShape* targetBody) {
+        const auto targetVerts = GlobalVerts(source, targetBody);
         const auto existingVerts = GlobalVerts(destination, existing);
         std::vector<nifly::Triangle> targetTris, existingTris;
         targetBody->GetTriangles(targetTris);
@@ -425,7 +426,7 @@ namespace {
         auto keepMap = requestedKeepMap;
 
         if (keepMap.empty())
-            keepMap = DeriveBodyKeepMapFromExisting(destination, existing, from);
+            keepMap = DeriveBodyKeepMapFromExisting(destination, existing, source, from);
 
         if (keepMap.size() != sourceVertices)
             throw std::runtime_error("Stage-1 BaseShape cut map does not match the GT Softbody vertex count");
@@ -914,7 +915,7 @@ SoftbodyConvertReport ConvertSoftbody(const SoftbodyAssets& assets,
         bodyKeepMap = options.bodyKeepMap;
         if (bodyKeepMap.empty()) {
             auto* targetBody = FindUniqueShape(builtBody, "Softbody");
-            bodyKeepMap = DeriveBodyKeepMapFromExisting(nif, oldBody, targetBody);
+            bodyKeepMap = DeriveBodyKeepMapFromExisting(nif, oldBody, builtBody, targetBody);
         }
         ReplaceMainBodyFromBuilt(nif, builtBody, oldBody, bodyKeepMap);
         auto* targetBody = FindUniqueShape(nif, "BaseShape");
