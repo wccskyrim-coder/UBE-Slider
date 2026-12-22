@@ -719,7 +719,8 @@ SoftbodyConvertReport ConvertSoftbody(const SoftbodyAssets& assets,
         // BodySlide body would put those vertices back and cause clipping. Keep Stage 1's cut topology,
         // retarget its weights to the GT Softbody rig, and project target body morphs onto its surviving vertices.
         const auto bodyVerts = GlobalVerts(nif, oldBody);
-        if (!TransferSoftbodyWeights(nif, oldBody, bodyVerts, assets, options, false))
+        const bool rigidBreasts = !rigidShapes.empty();
+        if (!TransferSoftbodyWeights(nif, oldBody, bodyVerts, assets, options, rigidBreasts))
             throw std::runtime_error("cannot retarget the converted BaseShape to the GT Softbody skeleton");
         report.replacedBody.push_back("BaseShape weights");
 
@@ -755,7 +756,7 @@ SoftbodyConvertReport ConvertSoftbody(const SoftbodyAssets& assets,
         if (kind != PartKind::Armor && kind != PartKind::Hands && kind != PartKind::Feet) continue;
         if (shape->GetNumVertices() == 0 || (shape->flags & kHiddenFlag)) continue;
         if (kind == PartKind::Armor && TransferSoftbodyWeights(
-                nif, shape, GlobalVerts(nif, shape), assets, options, rigidShapes.contains(name))) {
+                nif, shape, GlobalVerts(nif, shape), assets, options, !rigidShapes.empty())) {
             report.weightedShapes.push_back(name);
         }
         auto morphs = SoftbodyMorphsFor(nif, shape, assets, options);
