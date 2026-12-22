@@ -278,6 +278,113 @@ namespace {
         if (existing) TakePlace(destination, cloned, existing);
     }
 
+    struct BodySlots {
+        std::vector<std::uint16_t> ids;
+        std::uint16_t main = 32;
+    };
+
+    BodySlots ReadBodySlots(nifly::NifFile& nif, nifly::NiShape* shape) {
+        BodySlots slots;
+        if (!shape) return slots;
+        nifly::NiVector<nifly::BSDismemberSkinInstance::PartitionInfo> info;
+        std::vector<int> triParts;
+        if (!nif.GetShapePartitions(shape, info, triParts) || info.size() == 0) return slots;
+        std::vector<std::size_t> counts(info.size());
+        for (const int part : triParts)
+            if (part >= 0 && static_cast<std::size_t>(part) < counts.size())
+                ++counts[static_cast<std::size_t>(part)];
+        for (const auto& part : info) slots.ids.push_back(part.partID);
+        if (!slots.ids.empty()) {
+            const auto largest = std::ranges::max_element(counts);
+            if (largest != counts.end())
+                slots.main = slots.ids[static_cast<std::size_t>(largest - counts.begin())];
+        }
+        return slots;
+    }
+
+    void AdoptBodySlots(nifly::NifFile& nif, nifly::NiShape* shape, const BodySlots& bodySlots) {
+        nifly::NiVector<nifly::BSDismemberSkinInstance::PartitionInfo> info;
+        std::vector<int> triParts;
+        if (!nif.GetShapePartitions(shape, info, triParts)) return;
+        std::vector<std::uint16_t> slots;
+        for (const auto& part : info) slots.push_back(part.partID);
+        const auto adopted = AdoptPartitionSlots(slots, bodySlots.ids, bodySlots.main);
+        if (adopted == slots) return;
+        for (std::size_t i = 0; i < info.size(); ++i) info[i].partID = adopted[i];
+        nif.SetShapePartitions(shape, info, triParts);
+        nif.UpdateSkinPartitions(shape);
+    }
+
+    bool SameTriangleTopology(const std::vector<nifly::Triangle>& a,
+                              const std::vector<nifly::Triangle>& b) {
+        if (a.size() != b.size()) return false;
+        using Key = std::array<std::uint32_t, 3>;
+        const auto makeKeys = [](const std::vector<nifly::Triangle>& tris) {
+            std::vector<Key> keys;
+            keys.reserve(tris.size());
+            for (const auto& tri : tris) {
+                Key key{tri.p1, tri.p2, tri.p3};
+                std::ranges::sort(key);
+                keys.push_back(key);
+            }
+            std::ranges::sort(keys);
+            return keys;
+        };
+        return makeKeys(a) == makeKeys(b);
+    }
+
+    std::vector<std::int32_t> IdentityKeepMap(std::size_t count) {
+        std::vector<std::int32_t> keep(count);
+        for (std::size_t i = 0; i < count; ++i) keep[i] = static_cast<std::int32_t>(i);
+        return keep;
+    }
+
+    void ReplaceMainBodyFromBuilt(nifly::NifFile& destination, nifly::NifFile& source,
+                                  nifly::NiShape* existing, const std::vector<std::int32_t>& requestedKeepMap) {
+        if (!existing) throw std::invalid_argument("GT Softbody body replacement requires an existing BaseShape");
+        auto* from = FindUniqueShape(source, "Softbody");
+        const auto sourceVertices = from->GetNumVertices();
+        auto keepMap = requestedKeepMap;
+
+        if (keepMap.empty()) {
+            std::vector<nifly::Triangle> existingTris, sourceTris;
+            existing->GetTriangles(existingTris);
+            from->GetTriangles(sourceTris);
+            if (existing->GetNumVertices() != sourceVertices ||
+                !SameTriangleTopology(existingTris, sourceTris))
+                throw std::runtime_error(
+                    "already-UBE mesh has a cut or different BaseShape topology; cannot safely map it to GT Softbody");
+            keepMap = IdentityKeepMap(sourceVertices);
+        }
+
+        if (keepMap.size() != sourceVertices)
+            throw std::runtime_error("Stage-1 BaseShape cut map does not match the GT Softbody vertex count");
+
+        std::vector<std::uint16_t> dropped;
+        std::int32_t next = 0;
+        for (std::size_t i = 0; i < keepMap.size(); ++i) {
+            if (keepMap[i] < 0) {
+                dropped.push_back(static_cast<std::uint16_t>(i));
+            } else {
+                if (keepMap[i] != next++)
+                    throw std::runtime_error("Stage-1 BaseShape cut map is not a contiguous old-to-new vertex map");
+            }
+        }
+        if (static_cast<std::size_t>(next) != existing->GetNumVertices())
+            throw std::runtime_error("Stage-1 BaseShape cut map does not match the current BaseShape vertex count");
+
+        const auto slots = ReadBodySlots(destination, existing);
+        auto* cloned = destination.CloneShape(from, "BaseShape", &source);
+        if (!cloned) throw std::runtime_error("failed to clone GT Softbody main Shape");
+        TakePlace(destination, cloned, existing);
+
+        if (!dropped.empty() && destination.DeleteVertsForShape(cloned, dropped))
+            throw std::runtime_error("Stage-1 body cut removed the entire GT Softbody body");
+        if (cloned->GetNumVertices() != static_cast<std::uint32_t>(next))
+            throw std::runtime_error("GT Softbody BaseShape vertex count changed unexpectedly after applying the cut");
+        AdoptBodySlots(destination, cloned, slots);
+    }
+
     void CopyPhysicsXmlReference(nifly::NifFile& destination, nifly::NifFile& source) {
         auto& dstHeader = destination.GetHeader();
         auto& srcHeader = source.GetHeader();
@@ -610,42 +717,32 @@ namespace {
         return out;
     }
 
-    TriShape SoftbodyBodyMorphsFor(nifly::NifFile& nif, nifly::NiShape* shape,
-                                   const SoftbodyAssets& assets, const SoftbodyConvertOptions& options) {
-        const auto verts = GlobalVerts(nif, shape);
-        std::vector<std::vector<PointIndex::Hit>> hits(verts.size());
-        for (std::size_t i = 0; i < verts.size(); ++i) {
-            if (assets.bodyIndex.NearestDistance(verts[i]) <= options.maxMorphDistance)
-                hits[i] = assets.bodyIndex.Query(verts[i], options.k);
-        }
-
-        TriShape out{shape->name.get(), {}};
-        for (const auto& [name, diff] : assets.body.sliders) {
-            TriMorph morph{name, {}};
-            for (std::uint32_t i = 0; i < hits.size(); ++i) {
-                if (hits[i].empty()) continue;
-                const auto delta = Blend(hits[i], diff);
-                if (delta.length() > 1e-5f)
-                    morph.diff[i] = OffsetToSkin(nif, shape, delta);
-            }
-            if (!morph.diff.empty()) out.morphs.push_back(std::move(morph));
-        }
-        return out;
-    }
-
-    std::vector<TriShape> ReadBuiltBodyMorphs(const std::filesystem::path& path, bool bodyPresent) {
+    std::vector<TriShape> ReadBuiltBodyMorphs(const std::filesystem::path& path, bool bodyPresent,
+                                                   const std::vector<std::int32_t>& bodyKeepMap) {
         if (!bodyPresent) return {};
         auto shapes = ReadTri(path);
         bool mainFound = false;
         for (auto& shape : shapes) {
             if (shape.name == "Softbody") shape.name = "BaseShape";
-            if (shape.name == "BaseShape") mainFound = true;
+            if (shape.name != "BaseShape") continue;
+            mainFound = true;
+
+            for (auto& morph : shape.morphs) {
+                SparseDiff remapped;
+                for (const auto& [oldVertex, delta] : morph.diff) {
+                    if (oldVertex >= bodyKeepMap.size())
+                        throw std::runtime_error("GT Softbody body TRI morph index exceeds the original body vertex count");
+                    const auto newVertex = bodyKeepMap[oldVertex];
+                    if (newVertex >= 0) remapped[static_cast<std::uint32_t>(newVertex)] = delta;
+                }
+                morph.diff = std::move(remapped);
+            }
         }
         if (!mainFound)
             throw std::runtime_error("GT Softbody BodySlide TRI has no Softbody morph shape");
-        std::erase_if(shapes, [](const TriShape& shape) { return shape.name == "BaseShape"; });
         return shapes;
     }
+
 }  // namespace
 
 
@@ -674,15 +771,24 @@ SoftbodyConvertReport ConvertSoftbody(const SoftbodyAssets& assets,
         : DetectRigidArmorShapes(nif, assets);
     report.rigidShapes.assign(rigidShapes.begin(), rigidShapes.end());
 
+    std::vector<std::int32_t> bodyKeepMap;
     if (bodyPresent) {
-        // Stage 1 may have cut body vertices away underneath armor. Replacing BaseShape with the full
-        // BodySlide body would put those vertices back and cause clipping. Keep Stage 1's cut topology,
-        // retarget its weights to the GT Softbody rig, and project target body morphs onto its surviving vertices.
-        const auto bodyVerts = GlobalVerts(nif, oldBody);
-        const bool rigidBreasts = !rigidShapes.empty();
-        if (!TransferSoftbodyWeights(nif, oldBody, bodyVerts, assets, options, rigidBreasts))
-            throw std::runtime_error("cannot retarget the converted BaseShape to the GT Softbody skeleton");
-        report.replacedBody.push_back("BaseShape weights");
+        // Stage 1 spliced the built GT Softbody Shape into BaseShape and recorded the exact vertex cut.
+        // Apply the same map to the built target TRI so the mesh and its morph indices remain aligned.
+        bodyKeepMap = options.bodyKeepMap;
+        if (bodyKeepMap.empty()) {
+            std::vector<nifly::Triangle> currentTris, targetTris;
+            oldBody->GetTriangles(currentTris);
+            auto* targetBody = FindUniqueShape(builtBody, "Softbody");
+            targetBody->GetTriangles(targetTris);
+            if (oldBody->GetNumVertices() != targetBody->GetNumVertices() ||
+                !SameTriangleTopology(currentTris, targetTris))
+                throw std::runtime_error(
+                    "already-UBE mesh has a cut or different BaseShape topology; cannot safely map it to GT Softbody");
+            bodyKeepMap = IdentityKeepMap(targetBody->GetNumVertices());
+        }
+        ReplaceMainBodyFromBuilt(nif, builtBody, oldBody, bodyKeepMap);
+        report.replacedBody.push_back("BaseShape (GT Softbody geometry)");
 
         for (const auto* sourceName : kSoftbodyExtraShapes) {
             // Keep every auxiliary Shape's GT Softbody skin-instance class and exact partition layout.
@@ -700,16 +806,7 @@ SoftbodyConvertReport ConvertSoftbody(const SoftbodyAssets& assets,
     std::vector<TriShape> transferred;
     for (auto* shape : nif.GetShapes()) {
         const auto name = shape->name.get();
-        if (name == "BaseShape") {
-            if (bodyPresent) {
-                auto bodyMorphs = SoftbodyBodyMorphsFor(nif, shape, assets, options);
-                if (!bodyMorphs.morphs.empty()) {
-                    report.morphedShapes.push_back(name);
-                    transferred.push_back(std::move(bodyMorphs));
-                }
-            }
-            continue;
-        }
+        if (name == "BaseShape") continue;  // body TRI is copied from GT Softbody and filtered with bodyKeepMap
         if (std::ranges::find(kSoftbodyExtraShapes, name) != kSoftbodyExtraShapes.end())
             continue;
         const auto kind = ClassifyShape(nif, shape);
@@ -727,10 +824,10 @@ SoftbodyConvertReport ConvertSoftbody(const SoftbodyAssets& assets,
     }
 
     auto existingTri = ReadTri(inTri);
-    auto bodyMorphs = ReadBuiltBodyMorphs(options.builtBodyTri, bodyPresent);
+    auto bodyMorphs = ReadBuiltBodyMorphs(options.builtBodyTri, bodyPresent, bodyKeepMap);
     std::vector<std::string> replaceShapes;
     if (bodyPresent) {
-        replaceShapes = {"body_brs", "body_butt", "body_VaginaOut", "body_rigid"};
+        replaceShapes = {"BaseShape", "body_brs", "body_butt", "body_VaginaOut", "body_rigid"};
     }
     auto mergedTri = MergeTriShapes(existingTri, bodyMorphs, replaceShapes);
     mergedTri = MergeTriShapes(mergedTri, transferred);
