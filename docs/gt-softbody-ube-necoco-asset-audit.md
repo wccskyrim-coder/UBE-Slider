@@ -181,7 +181,7 @@ Build the CLI from the repository root with the same branch that is being tested
 RelWithDebInfo build produces:
 
 ```text
-build\\RelWithDebInfo\\ubeconv-cli.exe
+build\RelWithDebInfo\ubeconv-cli.exe
 ```
 
 Run the audit against the BodySlide roots that contain the selected GT Softbody UBE-Necoco
@@ -192,22 +192,21 @@ it is not the parent `CalienteTools` directory.
 PowerShell example (replace the paths with the actual mod staging directories):
 
 ```powershell
-$cli = ".\\build\\RelWithDebInfo\\ubeconv-cli.exe"
-$gtBodySlide = "D:\\Mods\\GT Softbody UBE-Necoco\\CalienteTools\\BodySlide"
-$ubeBodySlide = "D:\\Mods\\UBE 2.0\\CalienteTools\\BodySlide"
-$conversionRefs = "D:\\Mods\\UBE Slider references\\CalienteTools\\BodySlide"
-$builtBody = "D:\\Skyrim\\Data\\meshes\\!UBE\\Body"
+$cli = ".\build\RelWithDebInfo\ubeconv-cli.exe"
+$gtBodySlide = "D:\Mods\GT Softbody UBE-Necoco\CalienteTools\BodySlide"
+$ubeBodySlide = "D:\Mods\UBE 2.0\CalienteTools\BodySlide"
+$conversionRefs = "D:\Mods\UBE Slider references\CalienteTools\BodySlide"
+$builtBody = "D:\Skyrim\Data\meshes\!UBE\Body"
 
-& $cli softbody-audit `
-    --root $gtBodySlide `
-    --root $ubeBodySlide `
-    --root $conversionRefs `
-    --built0 "$builtBody\\femalebody_tangent_0.nif" `
-    --built1 "$builtBody\\femalebody_tangent_1.nif"
-
-if ($LASTEXITCODE -ne 0) {
-    throw "GT Softbody asset audit failed with exit code $LASTEXITCODE"
-}
+$auditArgs = @(
+    "softbody-audit",
+    "--root", $gtBodySlide,
+    "--root", $ubeBodySlide,
+    "--root", $conversionRefs,
+    "--built0", "${builtBody}\femalebody_tangent_0.nif",
+    "--built1", "${builtBody}\femalebody_tangent_1.nif"
+)
+& $cli @auditArgs
 ```
 
 If all selected projects and references are already present below one BodySlide directory,
