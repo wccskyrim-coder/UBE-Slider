@@ -314,10 +314,17 @@ namespace UBEComp::Pipeline {
                     r.detail += "GT Softbody stage failed: " + error;
                     return r;
                 }
-                fs::remove(stage1Mesh, ec);
-                fs::remove(stage1Tri, ec);
-                fs::rename(stage2Mesh, stage1Mesh);
-                fs::rename(stage2Tri, stage1Tri);
+                try {
+                    fs::remove(stage1Mesh, ec);
+                    fs::remove(stage1Tri, ec);
+                    fs::rename(stage2Mesh, stage1Mesh);
+                    fs::rename(stage2Tri, stage1Tri);
+                } catch (const std::exception& ex) {
+                    removeTemps();
+                    r.outcome = Outcome::Failed;
+                    r.detail += std::string("GT Softbody temporary output promotion failed: ") + ex.what();
+                    return r;
+                }
                 r.detail += std::format("GT Softbody: body replaced {}, auxiliaries {}, garments weighted {}, garments morphed {}, reference-only sliders {}; ",
                     softbodyReport.replacedBody.size(), softbodyReport.addedBodyShapes.size(),
                     softbodyReport.weightedShapes.size(), softbodyReport.morphedShapes.size(),
