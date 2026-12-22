@@ -100,3 +100,18 @@ The conversion reference's exact shape topology and per-shape bone membership mu
 | `SliderSets/Softbody Convert Reference (UBE-Necoco).osp` | 124,216 | `95af9c7d05386f3b` |
 | `ShapeData/Softbody Convert Reference (UBE-Necoco)/Softbody Convert Reference (UBE-Necoco).nif` | 7,373,777 | `ca3e9c7112ae0dba` |
 | `ShapeData/Softbody Convert Reference (UBE-Necoco)/Softbody Convert Reference (UBE-Necoco).osd` | 6,760,252 | `47cd98640a006a58` |
+
+
+## Implementation foundation (GT Softbody profile loader)
+
+The feature branch now has a dedicated SoftbodyAssets loader rather than routing the GT Softbody asset through the old 3BA-to-UBE Assets structure.
+
+The loader follows RefTemplates/SoftbodyUBE.xml and its exact UBE-Necoco reference set. It loads five target skin shapes (Softbody plus four body_* auxiliaries), their matching reference-side shapes, and the three additional reference surfaces (Convert Reference - Head/Hands/Feet). OSP per-shape DataFolder rules remain delegated to LoadSliderBody, so the reference OSP's mixed target/reference data folders are respected.
+
+It builds two separate concatenated point clouds:
+- targetSurface: target body plus its four auxiliary skin shapes.
+- referenceSurface: the five corresponding reference shapes plus Head/Hands/Feet.
+
+These merged clouds intentionally contain only points, normals, and morph deltas. They are not skinning rigs; bone lists, weights, and per-bone matrices are deliberately not merged across Shapes. The loader verifies the main Softbody reference/target topology and same-index base positions, and rejects target slider names that are not represented by the reference surfaces. Reference-only sliders are preserved as a separate list, rather than incorrectly requiring them to exist in the target OSP; this is where the reference-side Boobs Squeeze morph belongs.
+
+This is a profile/data-loading foundation only. It does not yet change game meshes or publish converted outfits.
