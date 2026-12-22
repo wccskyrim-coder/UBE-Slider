@@ -380,8 +380,8 @@ namespace {
         std::vector<BoneWeights> own(verts.size());
         std::unordered_map<std::string, nifly::MatTransform> globalToBone;
         nifly::MatTransform globalToSkin;
-        if (!nif.GetShapeTransformGlobalToSkin(shape, globalToSkin))
-            globalToSkin = nifly::MatTransform();
+        if (!nif.CalcShapeTransformGlobalToSkin(shape, globalToSkin))
+            throw std::runtime_error("cannot read or calculate Global-to-Skin transform for Softbody garment: " + shape->name.get());
 
         // Only retain source bones that actually own vertex weights. NIFs can have stale/empty entries
         // in their bone list; requiring a bind matrix for an unused entry would reject an otherwise valid mesh.
