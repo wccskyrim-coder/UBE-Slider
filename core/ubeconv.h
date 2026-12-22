@@ -225,7 +225,7 @@ struct SoftbodyConvertOptions {
     float maxMorphDistance = 8.0f;        // do not project body morphs onto meshes far from the reference surface
     std::vector<std::string> sourceBodyBones;  // UBE body bones whose weights are replaced by GT Softbody weights
 };
-// The clothing transfer only changes body bones that exist in the source UBE rig; non-body bones keep their original bind transforms.
+// GT Softbody body bones may be added to clothing; existing non-body garment bones keep their original bind transforms.
 struct SoftbodyConvertReport {
     std::vector<std::string> replacedBody;
     std::vector<std::string> addedBodyShapes;
