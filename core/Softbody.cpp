@@ -507,6 +507,72 @@ namespace {
         return out;
     }
 
+    void FoldShapeSoftbodyBreasts(nifly::NifFile& nif, nifly::NiShape* shape) {
+        if (!shape) throw std::invalid_argument("cannot fold breast weights on a null Shape");
+        const auto shapeName = shape->name.get();
+        std::vector<std::string> bones;
+        if (nif.GetShapeBoneList(shape, bones) == 0 || bones.empty())
+            throw std::runtime_error("GT Softbody body Shape has no skin bone list: " + shapeName);
+        const auto targetIt = std::ranges::find(bones, std::string(kBreastTarget));
+        if (targetIt == bones.end())
+            throw std::runtime_error("GT Softbody body is missing rigid-breast target bone: " + std::string(kBreastTarget));
+
+        const auto vertexCount = static_cast<std::size_t>(shape->GetNumVertices());
+        std::vector<BoneWeights> perVertex(vertexCount);
+        for (std::uint32_t b = 0; b < bones.size(); ++b) {
+            std::unordered_map<std::uint16_t, float> weights;
+            nif.GetShapeBoneWeights(shape, b, weights);
+            for (const auto& [vertex, weight] : weights)
+                if (vertex < perVertex.size() && weight > 0.0f)
+                    perVertex[vertex].emplace_back(bones[b], weight);
+        }
+
+        std::vector<std::unordered_map<std::uint16_t, float>> perBone(bones.size());
+        std::vector<std::vector<std::uint8_t>> ids(vertexCount);
+        std::vector<std::vector<float>> values(vertexCount);
+        for (std::size_t i = 0; i < vertexCount; ++i) {
+            const auto folded = FoldSoftbodyBreasts(perVertex[i]);
+            for (const auto& [bone, weight] : folded) {
+                const auto found = std::ranges::find(bones, bone);
+                if (found == bones.end())
+                    throw std::runtime_error("folded GT Softbody bone is absent from Shape bone list: " + bone);
+                const auto boneId = static_cast<std::uint32_t>(found - bones.begin());
+                ids[i].push_back(static_cast<std::uint8_t>(boneId));
+                values[i].push_back(weight);
+                if (weight > 0.0f)
+                    perBone[boneId][static_cast<std::uint16_t>(i)] = weight;
+            }
+        }
+
+        if (shape->HasType<nifly::BSTriShape>()) {
+            for (std::size_t i = 0; i < vertexCount; ++i)
+                nif.SetShapeVertWeights(shapeName, static_cast<std::uint16_t>(i), ids[i], values[i]);
+        } else {
+            for (std::uint32_t b = 0; b < bones.size(); ++b)
+                nif.SetShapeBoneWeights(shapeName, b, perBone[b]);
+        }
+
+        const auto* skinVertices = nif.GetVertsForShape(shape);
+        if (!skinVertices || skinVertices->size() != vertexCount)
+            throw std::runtime_error("cannot access skin-space vertices while folding GT Softbody body: " + shapeName);
+        for (std::uint32_t b = 0; b < bones.size(); ++b) {
+            nifly::MatTransform skinToBone;
+            if (!nif.GetShapeTransformSkinToBone(shape, b, skinToBone))
+                throw std::runtime_error("GT Softbody body is missing Skin-to-Bone transform: " + bones[b]);
+            nifly::BoundingSphere bounds;
+            if (!perBone[b].empty()) {
+                for (const auto& [vertex, weight] : perBone[b])
+                    bounds.center += skinToBone.ApplyTransform((*skinVertices)[vertex]);
+                bounds.center /= static_cast<float>(perBone[b].size());
+                for (const auto& [vertex, weight] : perBone[b])
+                    bounds.radius = std::max(bounds.radius,
+                        bounds.center.DistanceTo(skinToBone.ApplyTransform((*skinVertices)[vertex])));
+            }
+            nif.SetShapeBoneBounds(shapeName, b, bounds);
+        }
+        nif.UpdateSkinPartitions(shape);
+    }
+
     std::set<std::string> DetectRigidArmorShapes(nifly::NifFile& nif, const SoftbodyAssets& assets) {
         std::vector<std::uint32_t> breastVertices;
         for (std::uint32_t i = 0; i < assets.body.weights.size() && i < assets.body.base.size(); ++i) {
@@ -788,6 +854,8 @@ SoftbodyConvertReport ConvertSoftbody(const SoftbodyAssets& assets,
             bodyKeepMap = IdentityKeepMap(targetBody->GetNumVertices());
         }
         ReplaceMainBodyFromBuilt(nif, builtBody, oldBody, bodyKeepMap);
+        auto* targetBody = FindUniqueShape(nif, "BaseShape");
+        if (!rigidShapes.empty()) FoldShapeSoftbodyBreasts(nif, targetBody);
         report.replacedBody.push_back("BaseShape (GT Softbody geometry)");
 
         for (const auto* sourceName : kSoftbodyExtraShapes) {
