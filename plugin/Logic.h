@@ -53,7 +53,7 @@ namespace UBEComp::Logic {
     // `current`: the entry a conversion now would write (ok ignored).
     bool NeedsConversion(const ManifestEntry* existing, const ManifestEntry& current);
     // Bump whenever the conversion maths or an output format in core/ changes: every "ok" output is rebuilt.
-    inline constexpr std::uint32_t kConverterVersion = 21;
+    inline constexpr std::uint32_t kConverterVersion = 22;
     // Up to date when any of the known entries (game list, prebuild list; null = none) needs no conversion.
     bool UpToDate(std::span<const ManifestEntry* const> known, const ManifestEntry& current);
     // The mesh the game requests for a manifest output: "!UBEGen\x\y_0.nif" -> "x\y_1.nif", "!UBEGen\x\s.nif" ->
