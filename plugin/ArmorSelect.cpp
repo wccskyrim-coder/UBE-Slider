@@ -189,18 +189,39 @@ namespace UBEComp::ArmorSelect {
             return vanilla;
         }
 
-        // Rule 1: the UBE player wears the addon of its UBE race; NPCs see NpcVanillaFor; everything else is untouched.
+        // The UBE player wears the addon of its UBE race. During GT Softbody targeting, every mapped female
+        // source race and every mapped UBE race can enter the second-stage conversion.
         Swap SwapFor(RE::TESObjectARMO* armor, RE::TESObjectREFR* owner, RE::TESRace* race, bool female) {
             if (!armor || !owner || !race) return {};
             if (owner == RE::PlayerCharacter::GetSingleton())
                 return State::IsUBE() ? Swap{Records::UbeFor(race), true} : Swap{};
 
             if (female && AutoConvert::SoftbodyTargeting()) {
-                // All mapped female races (vanilla and [Races]/MorphRace custom mappings) use their own addon
-                // unless the actor is already on a UBE race that has no matching addon.
-                if (Records::UbeFor(race) || Records::VanillaFor(race)) {
-                    auto* fallback = NpcVanillaFor(armor, race);
-                    return {fallback ? fallback : race, true};
+                if (auto* ube = Records::UbeFor(race)) {
+                    // Prefer a native UBE addon when one exists; otherwise keep the source race so its armor
+                    // is converted through the ordinary UBE stage followed by GT Softbody.
+                    const bool hasUbeAddon = std::ranges::any_of(armor->armorAddons, [&](const RE::TESObjectARMA* aa) {
+                        return Fits(aa, ube);
+                    });
+                    return {hasUbeAddon ? ube : race, true};
+                }
+
+                if (Records::IsUbeRace(race)) {
+                    // A custom UBE race may have no name-based VanillaFor() reverse mapping. Keep its own addon
+                    // where possible; otherwise find the mapped source race whose addon actually exists.
+                    const bool hasUbeAddon = std::ranges::any_of(armor->armorAddons, [&](const RE::TESObjectARMA* aa) {
+                        return Fits(aa, race);
+                    });
+                    if (hasUbeAddon) return {race, true};
+
+                    for (auto* sourceRace : Records::MappedRaces()) {
+                        if (Records::UbeFor(sourceRace) != race) continue;
+                        const bool hasSourceAddon = std::ranges::any_of(armor->armorAddons, [&](const RE::TESObjectARMA* aa) {
+                            return Fits(aa, sourceRace);
+                        });
+                        if (hasSourceAddon) return {sourceRace, true};
+                    }
+                    return {race, true};
                 }
             }
             return {NpcVanillaFor(armor, race), female};
