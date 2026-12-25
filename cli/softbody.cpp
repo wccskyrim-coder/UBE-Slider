@@ -232,31 +232,30 @@ namespace {
     }
 
     bool CheckUbeBodyTopology(const std::vector<fs::path>& roots, const ubeconv::SoftbodyAssets& softbody) {
-        std::printf("\n[UBE torso / GT Softbody index-space compatibility]\n");
+        std::printf("\n[UBE torso / GT Softbody subset-map compatibility]\n");
         try {
             const auto ube = ubeconv::LoadAssets(roots);
             const auto sameVertices = ube->torso.base.size() == softbody.body.base.size();
             const auto sameTriangles = TriangleKeys(ube->torso.tris) == TriangleKeys(softbody.body.tris);
-            float maximum = 0.0f;
-            if (sameVertices) {
-                for (std::size_t i = 0; i < ube->torso.base.size(); ++i)
-                    maximum = std::max(maximum, ube->torso.base[i].DistanceTo(softbody.body.base[i]));
-            }
             std::printf("  UBE torso: %zu vertices, %zu triangles\n",
                         ube->torso.base.size(), ube->torso.tris.size());
             std::printf("  GT Softbody: %zu vertices, %zu triangles\n",
                         softbody.body.base.size(), softbody.body.tris.size());
-            std::printf("  Same vertex count: %s\n", sameVertices ? "yes" : "NO");
-            std::printf("  Same indexed triangle topology: %s\n", sameTriangles ? "yes" : "NO");
-            if (sameVertices)
-                std::printf("  Maximum same-index base-position delta: %.6f (informational; topology is the required index contract)\n",
-                            maximum);
-            const bool pass = sameVertices && sameTriangles;
-            std::printf("  Body cut-map compatibility: %s\n",
-                        pass ? "PASS" : "FAIL - GT Softbody cannot safely reuse UBE cut vertex indices");
-            return pass;
+            std::printf("  Full vertex counts identical: %s (not required)\n", sameVertices ? "yes" : "no");
+            std::printf("  Full indexed triangle topology identical: %s (not required)\n", sameTriangles ? "yes" : "no");
+
+            const auto map = ubeconv::DeriveSoftbodyBodyKeepMap(
+                ube->torso.base, ube->torso.tris, softbody.body.base, softbody.body.tris);
+            const auto mapped = static_cast<std::size_t>(std::ranges::count_if(
+                map, [](std::int32_t value) { return value >= 0; }));
+            const auto targetOnly = map.size() - mapped;
+            std::printf("  UBE vertices mapped uniquely into GT Softbody: %zu / %zu\n",
+                        mapped, ube->torso.base.size());
+            std::printf("  GT-only vertices retained: %zu\n", targetOnly);
+            std::printf("  Body cut-map compatibility: PASS - UBE triangles are an exact vertex-subset of GT Softbody\n");
+            return true;
         } catch (const std::exception& ex) {
-            std::printf("  Cannot load the standard 3BA-to-UBE assets required for comparison: %s\n", ex.what());
+            std::printf("  Body cut-map compatibility: FAIL - %s\n", ex.what());
             return false;
         }
     }

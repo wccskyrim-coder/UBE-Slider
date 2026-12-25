@@ -137,8 +137,8 @@ namespace {
         return makeKeys(a) == makeKeys(b);
     }
 
-    // Splices a body part without the vertices hidden by armor. In GT Softbody mode the built NIF
-    // is the actual target mesh, but its topology must match the UBE torso OSD index space exactly.
+    // Splices a body part without the vertices hidden by armor. An explicitly requested built Shape
+    // must share the UBE part's index space; GT Softbody is applied in the later stage.
     TriShape SpliceBody(nifly::NifFile& nif, nifly::NiShape* old, const SliderBody& part,
                         const std::vector<std::uint32_t>& dropped, const std::filesystem::path& built,
                         const std::string& builtShapeName, std::vector<std::int32_t>* keepOut) {
@@ -152,14 +152,14 @@ namespace {
                 throw std::runtime_error("GT Softbody built NIF is missing required Shape: " + builtShapeName);
             if (srcShape && srcShape->GetNumVertices() != part.base.size()) {
                 if (requireBuilt)
-                    throw std::runtime_error("GT Softbody Shape vertex count does not match the UBE torso cut index space");
+                    throw std::runtime_error("built body Shape vertex count does not match the UBE torso cut index space");
                 srcShape = nullptr;
             }
             if (srcShape && requireBuilt) {
                 std::vector<nifly::Triangle> builtTris;
                 srcShape->GetTriangles(builtTris);
                 if (!SameTriangleTopology(part.tris, builtTris))
-                    throw std::runtime_error("GT Softbody and UBE torso triangle topology differ; refusing index-based body cut");
+                    throw std::runtime_error("built body Shape and UBE torso triangle topology differ; refusing index-based body cut");
             }
         } else if (requireBuilt) {
             throw std::runtime_error("cannot load required GT Softbody BodySlide NIF: " + PathText(built));

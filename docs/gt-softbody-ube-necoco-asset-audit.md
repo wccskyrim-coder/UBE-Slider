@@ -81,11 +81,12 @@ The reference NIF also contains an extensive Softbody/CME/collision-related node
 The package provides separate `Softbody Convert Reference` sets for BHUNP, CBBE, and UBE-Necoco. The selected `SoftbodyUBE.xml` explicitly points to the UBE-Necoco set, so the implementation must not feed an unnormalized 3BA mesh into it as though it were a 3BA reference. For a 3BA outfit, the planned pipeline is therefore:
 
 1. Preserve UBE-Slider's already-required 3BA -> UBE normalization as an input stage.
-2. Add a separate UBE -> GT Softbody UBE-Necoco stage using `SoftbodyUBE.xml` and `Softbody Convert Reference (UBE-Necoco).osp`.
-3. Use `GT_Softbody (UBE-Necoco).osp` as the target body/output profile.
-4. Keep body morphs and all auxiliary target shapes in sync.
-5. Keep Softbody-specific XML, skeleton nodes, breast/butt physics, and collision data intact; never fold Softbody physics bones into `NPC Spine2` merely because the old UBE rigid-armor path did so.
-6. Route the resulting mesh under a separate cache namespace and only publish it when all shape, bone, partition, and morph validations pass.
+2. Keep Stage 1 entirely in the standard UBE torso index space; do not feed the GT built NIF into the UBE body splice.
+3. In Stage 2, map the surviving UBE `BaseShape` onto the GT target with unique spatial vertex matches and exact mapped-triangle subset validation. Reject ambiguous or non-matching meshes.
+4. Use `GT_Softbody (UBE-Necoco).osp` as the target body/output profile and its built NIF/TRI as the Stage-2 replacement.
+5. Keep body morphs and all auxiliary target shapes in sync.
+6. Keep Softbody-specific XML, skeleton nodes, breast/butt physics, and collision data intact; never fold Softbody physics bones into `NPC Spine2` merely because the old UBE rigid-armor path did so.
+7. Route the resulting mesh under a separate cache namespace and only publish it when all shape, bone, partition, and morph validations pass.
 
 The conversion reference's exact shape topology and per-shape bone membership must be measured with the `softbody-audit` CLI. The command accepts `--built0` and `--built1` so actual BodySlide outputs can be compared against the OSP's `_0` and `_1` defaults, including the hidden `SkinnyMorph` default. The two-stage converter is implemented; the real built-output and in-game checks listed below remain the acceptance tests.
 
@@ -218,8 +219,12 @@ GT Softbody UBE-Necoco files first when resolving the Softbody project paths.
 
 - The reference template resolves to `Softbody Convert Reference (UBE-Necoco).osp` and the
   matching set name.
-- UBE torso and GT Softbody `Softbody` have the same vertex count and indexed triangle
-  topology. This is a hard safety requirement: Stage 1's body cut map is index-based.
+- Every standard UBE torso vertex maps uniquely to a GT Softbody `Softbody` vertex within
+  1.0 units, and mapped UBE triangles are an exact vertex-subset of the GT triangle topology.
+  Full vertex counts and full topology do not have to be identical.
+- Stage 1 cuts the standard UBE body in its own index space. Stage 2 derives a separate
+  GT-target-index to output-index map from the surviving UBE `BaseShape`; the Stage-1 UBE
+  cut map must never be reused as a GT body map.
 - For both built weight variants, `Softbody` and all four auxiliary target Shapes
   (`body_brs`, `body_butt`, `body_VaginaOut`, `body_rigid`) have the expected vertex
   positions, topology, bones, and per-vertex weights.

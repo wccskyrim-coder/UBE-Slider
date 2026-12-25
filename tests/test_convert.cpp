@@ -285,6 +285,41 @@ TEST(MergeMorphSurfaces_RejectsInconsistentShapeData) {
     CHECK(threw);
 }
 
+TEST(DeriveSoftbodyBodyKeepMap_AcceptsDifferentTopologyWhenUbeIsExactSubset) {
+    const std::vector<Vector3> existingVerts{
+        Vector3(0, 0, 0), Vector3(1, 0, 0), Vector3(0, 1, 0)};
+    const std::vector<nifly::Triangle> existingTris{nifly::Triangle(0, 1, 2)};
+    const std::vector<Vector3> targetVerts{
+        Vector3(0, 0, 0), Vector3(1, 0, 0), Vector3(0, 1, 0), Vector3(1, 1, 0)};
+    const std::vector<nifly::Triangle> targetTris{
+        nifly::Triangle(0, 1, 2), nifly::Triangle(1, 3, 2)};
+
+    const auto keep = DeriveSoftbodyBodyKeepMap(existingVerts, existingTris, targetVerts, targetTris);
+    CHECK(keep.size() == 4);
+    CHECK(keep[0] == 0);
+    CHECK(keep[1] == 1);
+    CHECK(keep[2] == 2);
+    CHECK(keep[3] == -1);
+}
+
+TEST(DeriveSoftbodyBodyKeepMap_RejectsNonSubsetTriangleTopology) {
+    const std::vector<Vector3> existingVerts{
+        Vector3(0, 0, 0), Vector3(1, 0, 0), Vector3(0, 1, 0)};
+    const std::vector<nifly::Triangle> existingTris{nifly::Triangle(0, 1, 2)};
+    const std::vector<Vector3> targetVerts{
+        Vector3(0, 0, 0), Vector3(1, 0, 0), Vector3(0, 1, 0), Vector3(1, 1, 0)};
+    const std::vector<nifly::Triangle> targetTris{
+        nifly::Triangle(0, 1, 3), nifly::Triangle(1, 3, 2)};
+
+    bool threw = false;
+    try {
+        (void)DeriveSoftbodyBodyKeepMap(existingVerts, existingTris, targetVerts, targetTris);
+    } catch (const std::runtime_error&) {
+        threw = true;
+    }
+    CHECK(threw);
+}
+
 TEST(MergeBodies_MergesBonesByName) {
     SliderBody a, b;
     a.base = {Vector3(0, 0, 0)};

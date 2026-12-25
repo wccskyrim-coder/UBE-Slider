@@ -321,9 +321,12 @@ namespace UBEComp::Pipeline {
             ubeconv::ConvertOptions options;
             options.bodyTriPath = triRel;
             const int variant = outs->meshes[i].ends_with("_0.nif") ? 0 : 1;
-            options.builtTorso = env.resolve(fs::path("meshes") / "!UBE" / "Body" /
-                ("femalebody_tangent_" + std::to_string(variant) + ".nif"));
-            if (env.softbodyAssets) options.builtTorsoShape = "Softbody";
+            // Stage 1 stays in the standard UBE torso index space. GT Softbody has its own
+            // topology and is applied only in Stage 2 from the separate builtBody path.
+            if (!env.softbodyAssets) {
+                options.builtTorso = env.resolve(fs::path("meshes") / "!UBE" / "Body" /
+                    ("femalebody_tangent_" + std::to_string(variant) + ".nif"));
+            }
             options.armorShapes = built;
             options.materialSource = material;
             options.foldBreasts = env.softbodyAssets == nullptr;
@@ -360,7 +363,9 @@ namespace UBEComp::Pipeline {
                 softbodyOptions.builtBody = softbodyBuiltBodies[variant];
                 softbodyOptions.builtBodyTri = softbodyBuiltTri;
                 softbodyOptions.bodyTriPath = triRel;
-                softbodyOptions.bodyKeepMap = r.report.bodyKeepMap;
+                // The Stage-1 report map is in standard UBE index space, not GT target space.
+                // Derive a validated GT-index map from the surviving BaseShape in Stage 2.
+                softbodyOptions.bodyKeepMap.clear();
                 softbodyOptions.sourceBodyBones = env.assets->ube.bones;
                 softbodyOptions.sourceBodyBones.insert(softbodyOptions.sourceBodyBones.end(),
                                                        env.assets->ref.bones.begin(), env.assets->ref.bones.end());

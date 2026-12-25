@@ -219,6 +219,13 @@ struct SoftbodyAssets {
 };
 SliderBody MergeMorphSurfaces(const std::vector<const SliderBody*>& bodies);
 std::unique_ptr<SoftbodyAssets> LoadSoftbodyAssets(const std::vector<std::filesystem::path>& roots);
+// Maps an existing UBE body mesh onto the GT Softbody target index space. The returned vector
+// has one entry per GT target vertex: -1 means removed; non-negative values are compact output
+// indices. Throws unless every existing vertex maps uniquely within tolerance and its triangles
+// are an exact vertex-subset of the GT target topology.
+std::vector<std::int32_t> DeriveSoftbodyBodyKeepMap(
+    const std::vector<Vector3>& existingVerts, const std::vector<nifly::Triangle>& existingTris,
+    const std::vector<Vector3>& targetVerts, const std::vector<nifly::Triangle>& targetTris);
 
 struct SoftbodyConvertOptions {
     std::filesystem::path builtBody;      // BodySlide femalebody_tangent_0/1.nif for this weight variant
@@ -227,7 +234,7 @@ struct SoftbodyConvertOptions {
     std::size_t k = 8;
     float maxMorphDistance = 8.0f;        // do not project body morphs onto meshes far from the reference surface
     std::vector<std::string> sourceBodyBones;  // UBE body bones whose weights are replaced by GT Softbody weights
-    std::vector<std::int32_t> bodyKeepMap;  // UBE torso old-index -> post-cut index; -1 means removed
+    std::vector<std::int32_t> bodyKeepMap;  // GT target index -> compact output index; empty derives from surviving BaseShape
     std::vector<std::string> rigidArmorShapes;  // exact rigid-cover result from Stage 1, when available
     bool rigidArmorDetectionComplete = false;   // false for already-UBE meshes; Stage 2 then detects rigid plates
 };
