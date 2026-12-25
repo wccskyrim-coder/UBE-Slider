@@ -69,9 +69,10 @@ TEST(LoadSliderBody_UnskinnedReferenceLoadsGeometryAndMorphs) {
         Vector3(0.0f, 1.0f, 0.0f),
     };
     const std::vector<nifly::Triangle> tris{nifly::Triangle(0, 1, 2)};
-    auto* sourceShape = nif.CreateShapeFromData("3BA to UBE", &verts, &tris, nullptr);
+    const std::vector<Vector3> normals(verts.size(), Vector3(0.0f, 0.0f, 1.0f));
+    auto* sourceShape = nif.CreateShapeFromData("3BA to UBE", &verts, &tris, nullptr, &normals);
     CHECK(sourceShape != nullptr);
-    CHECK(sourceShape && !sourceShape->HasNormals());
+    CHECK(sourceShape && sourceShape->HasNormals() && !sourceShape->HasSkinInstance());
     CHECK(nif.Save(nifPath) == 0);
 
     {
