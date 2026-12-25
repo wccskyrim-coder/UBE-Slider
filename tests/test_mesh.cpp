@@ -2,7 +2,9 @@
 
 #include "ubeconv.h"
 
+#include <algorithm>
 #include <fstream>
+#include <system_error>
 
 using namespace ubeconv;
 
