@@ -135,22 +135,34 @@ SliderBody LoadSliderBody(const std::vector<std::filesystem::path>& roots, const
     body.normals = GlobalNormals(nif, shape);
     if (shape->GetTriangles(body.tris)) body.neck = TopSeam(body.base, body.tris);
 
-    std::vector<std::string> boneNames;
-    nif.GetShapeBoneList(shape, boneNames);
-    nifly::MatTransform globalToSkin;
-    if (!nif.CalcShapeTransformGlobalToSkin(shape, globalToSkin))
-        throw std::runtime_error("cannot calculate Global-to-Skin transform for BodySlide Shape: " + shapeName);
+    // Keep one (possibly empty) weight list per vertex. Some BodySlide conversion
+    // references are intentionally unskinned: they provide geometry and OSD morphs,
+    // but no rig. Do not ask nifly to calculate a skin transform for those shapes.
     body.weights.resize(body.base.size());
-    for (std::uint32_t b = 0; b < boneNames.size(); ++b) {
-        nifly::MatTransform skinToBone;
-        if (!nif.GetShapeTransformSkinToBone(shape, b, skinToBone))
-            throw std::runtime_error("missing Skin-to-Bone transform for Shape '" + shapeName + "', bone '" + boneNames[b] + "'");
-        body.bones.push_back(boneNames[b]);
-        body.globalToBone.push_back(skinToBone.ComposeTransforms(globalToSkin));
-        std::unordered_map<std::uint16_t, float> w;
-        nif.GetShapeBoneWeights(shape, b, w);
-        for (const auto& [v, x] : w)
-            if (v < body.weights.size() && x > 0.0f) body.weights[v].emplace_back(static_cast<std::uint16_t>(b), x);
+    if (shape->HasSkinInstance()) {
+        std::vector<std::string> boneNames;
+        if (nif.GetShapeBoneList(shape, boneNames) == 0 || boneNames.empty())
+            throw std::runtime_error("skinned BodySlide Shape has no bones: " + shapeName);
+
+        // Match SkinToGlobal(): prefer the stored matrix, and calculate it only when
+        // the NIF does not store one. A failed calculation on a skinned shape is unsafe.
+        nifly::MatTransform globalToSkin;
+        if (!nif.GetShapeTransformGlobalToSkin(shape, globalToSkin) &&
+            !nif.CalcShapeTransformGlobalToSkin(shape, globalToSkin))
+            throw std::runtime_error("cannot calculate Global-to-Skin transform for skinned BodySlide Shape: " +
+                                     shapeName);
+
+        for (std::uint32_t b = 0; b < boneNames.size(); ++b) {
+            nifly::MatTransform skinToBone;
+            if (!nif.GetShapeTransformSkinToBone(shape, b, skinToBone))
+                throw std::runtime_error("missing Skin-to-Bone transform for Shape '" + shapeName + "', bone '" + boneNames[b] + "'");
+            body.bones.push_back(boneNames[b]);
+            body.globalToBone.push_back(skinToBone.ComposeTransforms(globalToSkin));
+            std::unordered_map<std::uint16_t, float> w;
+            nif.GetShapeBoneWeights(shape, b, w);
+            for (const auto& [v, x] : w)
+                if (v < body.weights.size() && x > 0.0f) body.weights[v].emplace_back(static_cast<std::uint16_t>(b), x);
+        }
     }
 
     std::map<std::filesystem::path, std::map<std::string, SparseDiff>> osdCache;

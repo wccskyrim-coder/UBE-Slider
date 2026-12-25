@@ -41,3 +41,66 @@ TEST(Resolve_FirstRootWins) {
     std::filesystem::remove_all(r1);
     std::filesystem::remove_all(r2);
 }
+
+TEST(LoadSliderBody_UnskinnedReferenceLoadsGeometryAndMorphs) {
+    namespace fs = std::filesystem;
+    struct TempTree {
+        fs::path path;
+        ~TempTree() { std::error_code ec; fs::remove_all(path, ec); }
+    } temp{fs::temp_directory_path() / "ubeconv_unskinned_reference_test"};
+
+    std::error_code ec;
+    fs::remove_all(temp.path, ec);
+    const auto setDir = temp.path / "SliderSets";
+    const auto shapeDir = temp.path / "ShapeData" / "Reference";
+    fs::create_directories(setDir);
+    fs::create_directories(shapeDir);
+
+    const auto nifPath = shapeDir / "Reference.nif";
+    nifly::NifFile nif;
+    nif.Create(nifly::NiVersion::getSK());
+    const std::vector<Vector3> verts{
+        Vector3(0.0f, 0.0f, 0.0f),
+        Vector3(1.0f, 0.0f, 0.0f),
+        Vector3(0.0f, 1.0f, 0.0f),
+    };
+    const std::vector<nifly::Triangle> tris{nifly::Triangle(0, 1, 2)};
+    CHECK(nif.CreateShapeFromData("3BA to UBE", &verts, &tris, nullptr) != nullptr);
+    CHECK(nif.Save(nifPath) == 0);
+
+    {
+        std::ofstream osp(setDir / "Reference.osp");
+        osp << R"(<?xml version="1.0" encoding="UTF-8"?>
+<SliderSetInfo version="1">
+    <SliderSet name="Reference">
+        <DataFolder>Reference</DataFolder>
+        <SourceFile>Reference.nif</SourceFile>
+        <OutputPath>Meshes\Reference</OutputPath>
+        <OutputFile>Reference</OutputFile>
+        <Shape>3BA to UBE</Shape>
+        <Slider name="3ba" small="0" big="100">
+            <Data name="3BA to UBE3ba" target="3BA to UBE" local="true">Reference.osd\3BA to UBE3ba</Data>
+        </Slider>
+    </SliderSet>
+</SliderSetInfo>)";
+    }
+
+    std::map<std::string, SparseDiff> osd;
+    osd["3BA to UBE3ba"][0] = Vector3(0.0f, 0.0f, 0.25f);
+    WriteOsd(shapeDir / "Reference.osd", osd);
+
+    const auto body = LoadSliderBody({temp.path}, "SliderSets/Reference.osp", "Reference", "3BA to UBE");
+    CHECK(body.base.size() == 3);
+    CHECK(body.normals.size() == 3);
+    CHECK(body.tris.size() == 1);
+    CHECK(body.bones.empty());
+    CHECK(body.globalToBone.empty());
+    CHECK(body.weights.size() == body.base.size());
+    CHECK(std::ranges::all_of(body.weights, [](const auto& weights) { return weights.empty(); }));
+    CHECK(body.sliders.contains("3ba"));
+    CHECK(body.sliders.at("3ba").contains(0));
+    CHECK_NEAR(body.sliders.at("3ba").at(0).z, 0.25f, 1e-6f);
+    CHECK(body.defaults.contains("3ba"));
+    CHECK_NEAR(DefaultShape(body, 1)[0].z, 0.25f, 1e-6f);
+}
+
