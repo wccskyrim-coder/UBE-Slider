@@ -223,8 +223,11 @@ GT Softbody UBE-Necoco files first when resolving the Softbody project paths.
   1.0 units, and mapped UBE triangles are an exact vertex-subset of the GT triangle topology.
   Full vertex counts and full topology do not have to be identical.
 - Stage 1 cuts the standard UBE body in its own index space. Stage 2 derives a separate
-  GT-target-index to output-index map from the surviving UBE `BaseShape`; the Stage-1 UBE
-  cut map must never be reused as a GT body map.
+  GT-target-index to output-index map from the surviving UBE `BaseShape`, using canonical
+  GT Softbody ShapeData coordinates rather than weight-specific `_0`/`_1` built coordinates.
+  The Stage-1 UBE cut map must never be reused as a GT body map.
+- At conversion time, built `Softbody` and all four auxiliary target Shapes must retain the
+  canonical OSP/OSD vertex counts and triangle topology before the canonical map is applied.
 - For both built weight variants, `Softbody` and all four auxiliary target Shapes
   (`body_brs`, `body_butt`, `body_VaginaOut`, `body_rigid`) have the expected vertex
   positions, topology, bones, and per-vertex weights.

@@ -247,7 +247,9 @@ std::vector<std::int32_t> DeriveSoftbodyBodyKeepMap(
     for (std::size_t oldVertex = 0; oldVertex < existingVerts.size(); ++oldVertex) {
         const float distance = targetIndex.NearestDistance(existingVerts[oldVertex]);
         if (distance > kMaximumBodyVertexMatchDistance)
-            throw std::runtime_error("UBE BaseShape cannot be mapped to GT Softbody: a surviving body vertex is too far from target");
+            throw std::runtime_error("UBE BaseShape vertex " + std::to_string(oldVertex) +
+                                     " is " + std::to_string(distance) +
+                                     " units from the nearest GT Softbody vertex (maximum 1.0)");
         const auto hits = targetIndex.Query(existingVerts[oldVertex], 1);
         if (hits.empty() || hits.front().index >= targetVerts.size())
             throw std::runtime_error("UBE BaseShape vertex has no GT Softbody correspondence");
@@ -1188,6 +1190,13 @@ SoftbodyConvertReport ConvertSoftbody(const SoftbodyAssets& assets,
     if (builtBody.Load(options.builtBody) != 0)
         throw std::runtime_error("cannot load built GT Softbody body: " + PathText(options.builtBody));
 
+    auto* builtMainBody = FindUniqueShape(builtBody, "Softbody");
+    std::vector<nifly::Triangle> builtMainTriangles;
+    builtMainBody->GetTriangles(builtMainTriangles);
+    if (builtMainBody->GetNumVertices() != assets.body.base.size() ||
+        !SameTriangleTopology(builtMainTriangles, assets.body.tris))
+        throw std::runtime_error("built GT Softbody main Shape topology does not match the selected UBE-Necoco OSP/OSD profile");
+
     auto* oldBody = FindUniqueShape(nif, "BaseShape", false);
     const bool bodyPresent = oldBody != nullptr;
     if (!bodyPresent) ImportSoftbodySkeleton(nif, builtBody);
@@ -1201,12 +1210,27 @@ SoftbodyConvertReport ConvertSoftbody(const SoftbodyAssets& assets,
 
     std::vector<std::int32_t> bodyKeepMap;
     if (bodyPresent) {
-        // Stage 1 spliced the built GT Softbody Shape into BaseShape and recorded the exact vertex cut.
-        // Apply the same map to the built target TRI so the mesh and its morph indices remain aligned.
+        // Stage 1 leaves a standard UBE BaseShape. Derive its correspondence against the
+        // canonical GT Softbody ShapeData, not the _0/_1 built coordinates: BodySlide defaults
+        // can move those positions differently by weight variant while vertex identities stay fixed.
         bodyKeepMap = options.bodyKeepMap;
         if (bodyKeepMap.empty()) {
-            auto* targetBody = FindUniqueShape(builtBody, "Softbody");
-            bodyKeepMap = DeriveBodyKeepMapFromExisting(nif, oldBody, builtBody, targetBody);
+            const auto existingVerts = GlobalVerts(nif, oldBody);
+            std::vector<nifly::Triangle> existingTriangles;
+            oldBody->GetTriangles(existingTriangles);
+            bodyKeepMap = DeriveSoftbodyBodyKeepMap(
+                existingVerts, existingTriangles, assets.body.base, assets.body.tris);
+        }
+        // All built weight variants must preserve the canonical target index and triangle layout,
+        // so the canonical map can safely filter each variant's body geometry and TRI.
+        for (const auto* name : kAuxiliaryShapes) {
+            const auto& expected = assets.auxiliary.at(name);
+            auto* builtShape = FindUniqueShape(builtBody, name);
+            std::vector<nifly::Triangle> builtTriangles;
+            builtShape->GetTriangles(builtTriangles);
+            if (builtShape->GetNumVertices() != expected.base.size() ||
+                !SameTriangleTopology(builtTriangles, expected.tris))
+                throw std::runtime_error(std::string("built GT Softbody Shape topology does not match the selected OSP/OSD profile: ") + name);
         }
         ReplaceMainBodyFromBuilt(nif, builtBody, oldBody, bodyKeepMap);
         auto* targetBody = FindUniqueShape(nif, "BaseShape");

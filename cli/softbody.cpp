@@ -249,8 +249,19 @@ namespace {
             const auto mapped = static_cast<std::size_t>(std::ranges::count_if(
                 map, [](std::int32_t value) { return value >= 0; }));
             const auto targetOnly = map.size() - mapped;
+            double distanceSum = 0.0;
+            float maximumDistance = 0.0f;
+            for (const auto& vertex : ube->torso.base) {
+                const float distance = softbody.bodyIndex.NearestDistance(vertex);
+                distanceSum += distance;
+                maximumDistance = std::max(maximumDistance, distance);
+            }
+            const double meanDistance = ube->torso.base.empty()
+                ? 0.0 : distanceSum / static_cast<double>(ube->torso.base.size());
             std::printf("  UBE vertices mapped uniquely into GT Softbody: %zu / %zu\n",
                         mapped, ube->torso.base.size());
+            std::printf("  Vertex match distance: mean %.6f, max %.6f (limit 1.000000)\n",
+                        meanDistance, maximumDistance);
             std::printf("  GT-only vertices retained: %zu\n", targetOnly);
             std::printf("  Body cut-map compatibility: PASS - UBE triangles are an exact vertex-subset of GT Softbody\n");
             return true;
