@@ -60,14 +60,18 @@ TEST(LoadSliderBody_UnskinnedReferenceLoadsGeometryAndMorphs) {
 
     const auto nifPath = shapeDir / "Reference.nif";
     nifly::NifFile nif;
-    nif.Create(nifly::NiVersion::getSK());
+    // The converter targets Skyrim SE BSTriShape data. Its NIF library can add
+    // missing normals when recalculating this shape type.
+    nif.Create(nifly::NiVersion::getSSE());
     const std::vector<Vector3> verts{
         Vector3(0.0f, 0.0f, 0.0f),
         Vector3(1.0f, 0.0f, 0.0f),
         Vector3(0.0f, 1.0f, 0.0f),
     };
     const std::vector<nifly::Triangle> tris{nifly::Triangle(0, 1, 2)};
-    CHECK(nif.CreateShapeFromData("3BA to UBE", &verts, &tris, nullptr) != nullptr);
+    auto* sourceShape = nif.CreateShapeFromData("3BA to UBE", &verts, &tris, nullptr);
+    CHECK(sourceShape != nullptr);
+    CHECK(sourceShape && !sourceShape->HasNormals());
     CHECK(nif.Save(nifPath) == 0);
 
     {
