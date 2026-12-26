@@ -352,6 +352,91 @@ TEST(DeriveSoftbodyBodyKeepMap_RejectsManyToOneVertexMatches) {
     CHECK(threw);
 }
 
+TEST(ValidateSoftbodyBodyTri_AcceptsInRangeMainAndAuxMorphs) {
+    SoftbodyAssets assets;
+    assets.body.base = {Vector3(0, 0, 0), Vector3(1, 0, 0), Vector3(0, 1, 0)};
+    assets.auxiliary["body_brs"].base = {Vector3(0, 0, 0), Vector3(1, 0, 0)};
+
+    const std::vector<TriShape> shapes{
+        {"Softbody", {{"Breasts", {{2, Vector3(0, 0, 1)}}}}},
+        {"body_brs", {{"Breasts", {{1, Vector3(0, 1, 0)}}}}},
+    };
+    ValidateSoftbodyBodyTri(shapes, assets);
+}
+
+TEST(ValidateSoftbodyBodyTri_RejectsOutOfRangeAuxiliaryMorphIndex) {
+    SoftbodyAssets assets;
+    assets.body.base = {Vector3(0, 0, 0), Vector3(1, 0, 0), Vector3(0, 1, 0)};
+    assets.auxiliary["body_brs"].base = {Vector3(0, 0, 0), Vector3(1, 0, 0)};
+
+    const std::vector<TriShape> shapes{
+        {"Softbody", {}},
+        {"body_brs", {{"Breasts", {{2, Vector3(0, 1, 0)}}}}},
+    };
+    bool threw = false;
+    try {
+        ValidateSoftbodyBodyTri(shapes, assets);
+    } catch (const std::runtime_error&) {
+        threw = true;
+    }
+    CHECK(threw);
+}
+
+TEST(ValidateSoftbodyBodyTri_RejectsDuplicateMorphsAndNonFiniteDeltas) {
+    SoftbodyAssets assets;
+    assets.body.base = {Vector3(0, 0, 0), Vector3(1, 0, 0), Vector3(0, 1, 0)};
+
+    const std::vector<TriShape> duplicateMorphs{
+        {"Softbody", {
+            {"Breasts", {{0, Vector3(0, 0, 1)}}},
+            {"Breasts", {{1, Vector3(0, 0, 1)}}},
+        }},
+    };
+    bool duplicateThrew = false;
+    try {
+        ValidateSoftbodyBodyTri(duplicateMorphs, assets);
+    } catch (const std::runtime_error&) {
+        duplicateThrew = true;
+    }
+    CHECK(duplicateThrew);
+
+    const std::vector<TriShape> nonFinite{
+        {"Softbody", {{"Breasts", {{0, Vector3(std::numeric_limits<float>::quiet_NaN(), 0, 0)}}}}},
+    };
+    bool nonFiniteThrew = false;
+    try {
+        ValidateSoftbodyBodyTri(nonFinite, assets);
+    } catch (const std::runtime_error&) {
+        nonFiniteThrew = true;
+    }
+    CHECK(nonFiniteThrew);
+}
+
+TEST(ValidateSoftbodyBodyTri_RejectsDuplicateShapesAndMissingMainBody) {
+    SoftbodyAssets assets;
+    assets.body.base = {Vector3(0, 0, 0)};
+
+    const std::vector<TriShape> duplicateShapes{
+        {"Softbody", {}},
+        {"Softbody", {}},
+    };
+    bool duplicateThrew = false;
+    try {
+        ValidateSoftbodyBodyTri(duplicateShapes, assets);
+    } catch (const std::runtime_error&) {
+        duplicateThrew = true;
+    }
+    CHECK(duplicateThrew);
+
+    bool missingThrew = false;
+    try {
+        ValidateSoftbodyBodyTri({}, assets);
+    } catch (const std::runtime_error&) {
+        missingThrew = true;
+    }
+    CHECK(missingThrew);
+}
+
 TEST(MergeBodies_MergesBonesByName) {
     SliderBody a, b;
     a.base = {Vector3(0, 0, 0)};
