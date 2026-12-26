@@ -88,7 +88,7 @@ Write-Host "Audit log: $logPath"
 Write-Host "CLI exit code: $exitCode"
 
 if ($exitCode -ne 0) {
-    Write-Error "GT Softbody asset audit failed with exit code $exitCode. Review the log before proceeding."
+    Write-Host "GT Softbody asset audit failed with exit code $exitCode. Review the log before proceeding."
     exit $exitCode
 }
 
