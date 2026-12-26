@@ -238,6 +238,10 @@ void ValidateSoftbodyBodyTri(const std::vector<TriShape>& shapes, const Softbody
     std::set<std::string> seenShapes;
     std::size_t mainBodyCount = 0;
     for (const auto& shape : shapes) {
+        if (shape.name.empty())
+            throw std::runtime_error("GT Softbody body TRI contains an empty Shape name");
+        if (shape.name == "BaseShape")
+            throw std::runtime_error("GT Softbody body TRI must not contain a pre-renamed BaseShape entry");
         if (!seenShapes.insert(shape.name).second)
             throw std::runtime_error("duplicate shape in GT Softbody body TRI: " + shape.name);
         const auto expected = expectedVertexCounts.find(shape.name);
@@ -1127,8 +1131,6 @@ namespace {
         if (!bodyPresent) return {};
         auto shapes = ReadTri(path);
         ValidateSoftbodyBodyTri(shapes, assets);
-        if (std::ranges::any_of(shapes, [](const TriShape& shape) { return shape.name == "BaseShape"; }))
-            throw std::runtime_error("GT Softbody body TRI must not also contain a pre-renamed BaseShape entry");
         for (auto& shape : shapes)
             if (shape.name == "Softbody") shape.name = "BaseShape";
         return RemapTriShapeVertices(shapes, "BaseShape", bodyKeepMap);
