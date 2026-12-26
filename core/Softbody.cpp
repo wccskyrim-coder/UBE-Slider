@@ -229,6 +229,44 @@ std::unique_ptr<SoftbodyAssets> LoadSoftbodyAssets(const std::vector<fs::path>& 
     return assets;
 }
 
+void ValidateSoftbodyBodyTri(const std::vector<TriShape>& shapes, const SoftbodyAssets& assets) {
+    std::map<std::string, std::size_t> expectedVertexCounts;
+    expectedVertexCounts.emplace("Softbody", assets.body.base.size());
+    for (const auto& [name, body] : assets.auxiliary)
+        expectedVertexCounts.emplace(name, body.base.size());
+
+    std::set<std::string> seenShapes;
+    std::size_t mainBodyCount = 0;
+    for (const auto& shape : shapes) {
+        const auto expected = expectedVertexCounts.find(shape.name);
+        if (expected == expectedVertexCounts.end()) continue;
+
+        if (!seenShapes.insert(shape.name).second)
+            throw std::runtime_error("duplicate GT Softbody body TRI shape: " + shape.name);
+        if (shape.name == "Softbody") ++mainBodyCount;
+
+        std::set<std::string> seenMorphs;
+        for (const auto& morph : shape.morphs) {
+            if (morph.name.empty())
+                throw std::runtime_error("GT Softbody body TRI contains an empty morph name: " + shape.name);
+            if (!seenMorphs.insert(morph.name).second)
+                throw std::runtime_error("duplicate morph in GT Softbody body TRI shape '" +
+                                         shape.name + "': " + morph.name);
+            for (const auto& [vertex, delta] : morph.diff) {
+                if (vertex >= expected->second)
+                    throw std::runtime_error("GT Softbody body TRI morph index exceeds target vertex count: " +
+                                             shape.name + " / " + morph.name);
+                if (!std::isfinite(delta.x) || !std::isfinite(delta.y) || !std::isfinite(delta.z))
+                    throw std::runtime_error("GT Softbody body TRI contains a non-finite morph delta: " +
+                                             shape.name + " / " + morph.name);
+            }
+        }
+    }
+
+    if (mainBodyCount != 1)
+        throw std::runtime_error("GT Softbody BodySlide TRI must contain exactly one Softbody body morph shape");
+}
+
 std::vector<std::int32_t> DeriveSoftbodyBodyKeepMap(
     const std::vector<Vector3>& existingVerts, const std::vector<nifly::Triangle>& existingTris,
     const std::vector<Vector3>& targetVerts, const std::vector<nifly::Triangle>& targetTris) {
@@ -1086,16 +1124,15 @@ namespace {
     }
 
     std::vector<TriShape> ReadBuiltBodyMorphs(const std::filesystem::path& path, bool bodyPresent,
-                                                   const std::vector<std::int32_t>& bodyKeepMap) {
+                                                   const std::vector<std::int32_t>& bodyKeepMap,
+                                                   const SoftbodyAssets& assets) {
         if (!bodyPresent) return {};
         auto shapes = ReadTri(path);
+        ValidateSoftbodyBodyTri(shapes, assets);
         for (auto& shape : shapes)
             if (shape.name == "Softbody") shape.name = "BaseShape";
-        const auto mainCount = std::ranges::count_if(shapes, [](const TriShape& shape) {
-            return shape.name == "BaseShape";
-        });
-        if (mainCount != 1)
-            throw std::runtime_error("GT Softbody BodySlide TRI must contain exactly one Softbody body morph shape");
+        if (std::ranges::any_of(shapes, [](const TriShape& shape) { return shape.name == "BaseShape"; }))
+            throw std::runtime_error("GT Softbody body TRI must not also contain a pre-renamed BaseShape entry");
         return RemapTriShapeVertices(shapes, "BaseShape", bodyKeepMap);
     }
 }  // namespace
@@ -1274,7 +1311,7 @@ SoftbodyConvertReport ConvertSoftbody(const SoftbodyAssets& assets,
     }
 
     auto existingTri = ReadTri(inTri);
-    auto bodyMorphs = ReadBuiltBodyMorphs(options.builtBodyTri, bodyPresent, bodyKeepMap);
+    auto bodyMorphs = ReadBuiltBodyMorphs(options.builtBodyTri, bodyPresent, bodyKeepMap, assets);
     std::vector<std::string> replaceShapes;
     if (bodyPresent) {
         replaceShapes = {"BaseShape", "body_brs", "body_butt", "body_VaginaOut", "body_rigid"};
