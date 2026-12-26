@@ -4,6 +4,7 @@
 
 #include <cstdio>
 #include <fstream>
+#include <limits>
 
 using namespace ubeconv;
 
@@ -25,6 +26,33 @@ namespace {
         return shape;
     }
 }
+
+    void WriteRawTri(const std::filesystem::path& file, float multiplier,
+                     std::initializer_list<std::uint16_t> indices) {
+        std::ofstream out(file, std::ios::binary);
+        out.write("PIRT", 4);
+        const auto put = [&](auto value) {
+            out.write(reinterpret_cast<const char*>(&value), sizeof(value));
+        };
+        const auto putName = [&](const std::string& name) {
+            put(static_cast<std::uint8_t>(name.size()));
+            out.write(name.data(), static_cast<std::streamsize>(name.size()));
+        };
+        put(std::uint16_t(1));
+        putName("Softbody");
+        put(std::uint16_t(1));
+        putName("Breasts");
+        put(multiplier);
+        put(static_cast<std::uint16_t>(indices.size()));
+        for (const auto index : indices) {
+            put(index);
+            put(std::int16_t(32767));
+            put(std::int16_t(0));
+            put(std::int16_t(0));
+        }
+        put(std::uint16_t(0));
+    }
+
 
 TEST(Osd_RoundTrip) {
     std::map<std::string, SparseDiff> data;
@@ -108,6 +136,51 @@ TEST(Tri_RoundTripWithinQuantisation) {
     std::uint16_t tail = 1;
     in.read(reinterpret_cast<char*>(&tail), 2);
     CHECK(tail == 0);
+}
+
+TEST(Tri_RejectsInvalidMorphMultipliers) {
+    const auto zeroFile = Temp("ubeconv_bad_tri_zero_multiplier.tri");
+    const auto negativeFile = Temp("ubeconv_bad_tri_negative_multiplier.tri");
+    const auto nanFile = Temp("ubeconv_bad_tri_nan_multiplier.tri");
+    WriteRawTri(zeroFile, 0.0f, {0});
+    WriteRawTri(negativeFile, -1.0f, {0});
+    WriteRawTri(nanFile, std::numeric_limits<float>::quiet_NaN(), {0});
+
+    for (const auto& file : {zeroFile, negativeFile, nanFile}) {
+        bool threw = false;
+        try {
+            (void)ReadTri(file);
+        } catch (const std::runtime_error&) {
+            threw = true;
+        }
+        CHECK(threw);
+        std::filesystem::remove(file);
+    }
+}
+
+TEST(Tri_RejectsNonFiniteDecodedDeltasAndDuplicateVertexIndices) {
+    const auto overflowFile = Temp("ubeconv_bad_tri_overflow_delta.tri");
+    const auto duplicateFile = Temp("ubeconv_bad_tri_duplicate_index.tri");
+    WriteRawTri(overflowFile, std::numeric_limits<float>::max(), {0});
+    WriteRawTri(duplicateFile, 1.0f, {0, 0});
+
+    bool overflowThrew = false;
+    try {
+        (void)ReadTri(overflowFile);
+    } catch (const std::runtime_error&) {
+        overflowThrew = true;
+    }
+    CHECK(overflowThrew);
+
+    bool duplicateThrew = false;
+    try {
+        (void)ReadTri(duplicateFile);
+    } catch (const std::runtime_error&) {
+        duplicateThrew = true;
+    }
+    CHECK(duplicateThrew);
+    std::filesystem::remove(overflowFile);
+    std::filesystem::remove(duplicateFile);
 }
 
 TEST(MergeTriShapes_ReplacesOverlappingMorphsAndPreservesOthers) {
