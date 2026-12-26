@@ -216,11 +216,17 @@ std::vector<TriShape> ReadTri(const std::filesystem::path& file) {
         for (auto& morph : shape.morphs) {
             morph.name = ReadName8(in);
             const auto mult = Read<float>(in);
+            if (!std::isfinite(mult) || mult <= 0.0f)
+                throw std::runtime_error("invalid TRI morph multiplier: " + morph.name);
             const auto n = Read<std::uint16_t>(in);
             for (std::uint16_t j = 0; j < n; ++j) {
                 const auto index = Read<std::uint16_t>(in);
                 const auto x = Read<std::int16_t>(in), y = Read<std::int16_t>(in), z = Read<std::int16_t>(in);
-                morph.diff[index] = Vector3(x * mult, y * mult, z * mult);
+                const Vector3 delta(x * mult, y * mult, z * mult);
+                if (!std::isfinite(delta.x) || !std::isfinite(delta.y) || !std::isfinite(delta.z))
+                    throw std::runtime_error("non-finite TRI morph delta: " + morph.name);
+                if (!morph.diff.emplace(index, delta).second)
+                    throw std::runtime_error("duplicate TRI vertex index in morph: " + morph.name);
             }
         }
     }
