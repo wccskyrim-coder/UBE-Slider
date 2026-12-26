@@ -238,11 +238,9 @@ void ValidateSoftbodyBodyTri(const std::vector<TriShape>& shapes, const Softbody
     std::set<std::string> seenShapes;
     std::size_t mainBodyCount = 0;
     for (const auto& shape : shapes) {
-        const auto expected = expectedVertexCounts.find(shape.name);
-        if (expected == expectedVertexCounts.end()) continue;
-
         if (!seenShapes.insert(shape.name).second)
-            throw std::runtime_error("duplicate GT Softbody body TRI shape: " + shape.name);
+            throw std::runtime_error("duplicate shape in GT Softbody body TRI: " + shape.name);
+        const auto expected = expectedVertexCounts.find(shape.name);
         if (shape.name == "Softbody") ++mainBodyCount;
 
         std::set<std::string> seenMorphs;
@@ -253,7 +251,7 @@ void ValidateSoftbodyBodyTri(const std::vector<TriShape>& shapes, const Softbody
                 throw std::runtime_error("duplicate morph in GT Softbody body TRI shape '" +
                                          shape.name + "': " + morph.name);
             for (const auto& [vertex, delta] : morph.diff) {
-                if (vertex >= expected->second)
+                if (expected != expectedVertexCounts.end() && vertex >= expected->second)
                     throw std::runtime_error("GT Softbody body TRI morph index exceeds target vertex count: " +
                                              shape.name + " / " + morph.name);
                 if (!std::isfinite(delta.x) || !std::isfinite(delta.y) || !std::isfinite(delta.z))
