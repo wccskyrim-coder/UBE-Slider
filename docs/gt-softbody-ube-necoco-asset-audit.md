@@ -198,6 +198,7 @@ $gtBodySlide = "D:\Mods\GT Softbody UBE-Necoco\CalienteTools\BodySlide"
 $ubeBodySlide = "D:\Mods\UBE 2.0\CalienteTools\BodySlide"
 $conversionRefs = "D:\Mods\UBE Slider references\CalienteTools\BodySlide"
 $builtBody = "D:\Skyrim\Data\meshes\!UBE\Body"
+$builtBodyTri = "D:\Skyrim\Data\meshes\!UBE\Body\femalebody_tangent.tri"
 
 $auditArgs = @(
     "softbody-audit",
@@ -205,7 +206,8 @@ $auditArgs = @(
     "--root", $ubeBodySlide,
     "--root", $conversionRefs,
     "--built0", "${builtBody}\femalebody_tangent_0.nif",
-    "--built1", "${builtBody}\femalebody_tangent_1.nif"
+    "--built1", "${builtBody}\femalebody_tangent_1.nif",
+    "--builtTri", $builtBodyTri
 )
 & $cli @auditArgs
 ```
@@ -231,13 +233,17 @@ GT Softbody UBE-Necoco files first when resolving the Softbody project paths.
 - For both built weight variants, `Softbody` and all four auxiliary target Shapes
   (`body_brs`, `body_butt`, `body_VaginaOut`, `body_rigid`) have the expected vertex
   positions, topology, bones, and per-vertex weights.
+- When `--builtTri` is supplied, the generated BodySlide TRI contains exactly one
+  `Softbody` entry; recognized body/auxiliary morph indices are within their OSP vertex
+  counts; shape and morph names are unique; and all morph deltas are finite.
 - The audit ends with `[Audit complete]` and returns exit code 0.
 
 Exit code 3 means at least one supplied built Shape did not match the OSP/OSD-derived target
 expectations. Exit code 4 means the standard UBE torso and GT Softbody main Shape cannot safely
-share the index-based body cut. Other non-zero exits indicate an invocation or asset-loading
-error. Do not proceed to representative outfit conversion until the relevant audit checks pass.
+share the index-based body cut. Exit code 5 means the supplied body TRI failed shape/morph
+validation. Other non-zero exits indicate an invocation or asset-loading error. Do not proceed
+to representative outfit conversion until the relevant audit checks pass.
 
 This command validates the built NIF geometry and skinning against the BodySlide source data.
-It does not validate the generated body `.tri`, SMP XML runtime loading, or in-game physics;
-those remain separate checks.
+With `--builtTri`, it also validates body and auxiliary morph index ranges and morph values.
+It does not validate SMP XML runtime loading or in-game physics; those remain separate checks.
