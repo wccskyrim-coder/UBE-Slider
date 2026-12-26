@@ -234,9 +234,10 @@ GT Softbody UBE-Necoco files first when resolving the Softbody project paths.
   (`body_brs`, `body_butt`, `body_VaginaOut`, `body_rigid`) have the expected vertex
   positions, topology, bones, and per-vertex weights.
 - When `--builtTri` is supplied, the generated BodySlide TRI contains exactly one
-  `Softbody` entry and no conflicting pre-renamed `BaseShape`; recognized body/auxiliary
-  morph indices are within their OSP vertex counts; shape and morph names are unique; and
-  all morph deltas are finite.
+  `Softbody` entry and all four required auxiliary entries (`body_brs`, `body_butt`,
+  `body_VaginaOut`, `body_rigid`), with no conflicting pre-renamed `BaseShape`;
+  recognized body/auxiliary morph indices are within their OSP vertex counts; shape and
+  morph names are unique; and all morph deltas are finite.
 - The audit ends with `[Audit complete]` and returns exit code 0.
 
 Exit code 3 means at least one supplied built Shape did not match the OSP/OSD-derived target
