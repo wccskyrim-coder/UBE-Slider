@@ -1129,10 +1129,10 @@ namespace {
         if (!bodyPresent) return {};
         auto shapes = ReadTri(path);
         ValidateSoftbodyBodyTri(shapes, assets);
-        for (auto& shape : shapes)
-            if (shape.name == "Softbody") shape.name = "BaseShape";
         if (std::ranges::any_of(shapes, [](const TriShape& shape) { return shape.name == "BaseShape"; }))
             throw std::runtime_error("GT Softbody body TRI must not also contain a pre-renamed BaseShape entry");
+        for (auto& shape : shapes)
+            if (shape.name == "Softbody") shape.name = "BaseShape";
         return RemapTriShapeVertices(shapes, "BaseShape", bodyKeepMap);
     }
 }  // namespace
