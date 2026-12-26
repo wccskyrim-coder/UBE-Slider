@@ -1213,14 +1213,16 @@ SoftbodyConvertReport ConvertSoftbody(const SoftbodyAssets& assets,
         // Stage 1 leaves a standard UBE BaseShape. Derive its correspondence against the
         // canonical GT Softbody ShapeData, not the _0/_1 built coordinates: BodySlide defaults
         // can move those positions differently by weight variant while vertex identities stay fixed.
-        bodyKeepMap = options.bodyKeepMap;
-        if (bodyKeepMap.empty()) {
-            const auto existingVerts = GlobalVerts(nif, oldBody);
-            std::vector<nifly::Triangle> existingTriangles;
-            oldBody->GetTriangles(existingTriangles);
-            bodyKeepMap = DeriveSoftbodyBodyKeepMap(
-                existingVerts, existingTriangles, assets.body.base, assets.body.tris);
-        }
+        const auto existingVerts = GlobalVerts(nif, oldBody);
+        std::vector<nifly::Triangle> existingTriangles;
+        oldBody->GetTriangles(existingTriangles);
+        const auto derivedBodyKeepMap = DeriveSoftbodyBodyKeepMap(
+            existingVerts, existingTriangles, assets.body.base, assets.body.tris);
+        if (!options.bodyKeepMap.empty() && options.bodyKeepMap != derivedBodyKeepMap)
+            throw std::runtime_error(
+                "provided GT Softbody bodyKeepMap does not match the canonical correspondence "
+                "derived from the surviving UBE BaseShape");
+        bodyKeepMap = derivedBodyKeepMap;
         // All built weight variants must preserve the canonical target index and triangle layout,
         // so the canonical map can safely filter each variant's body geometry and TRI.
         for (const auto* name : kAuxiliaryShapes) {
