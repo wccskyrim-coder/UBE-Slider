@@ -437,6 +437,25 @@ TEST(ValidateSoftbodyBodyTri_RejectsDuplicateShapesAndMissingMainBody) {
     CHECK(missingThrew);
 }
 
+TEST(ValidateSoftbodyBodyTri_RejectsMissingAuxiliaryShape) {
+    SoftbodyAssets assets;
+    assets.body.base = {Vector3(0, 0, 0)};
+    assets.auxiliary["body_brs"].base = {Vector3(1, 0, 0)};
+    assets.auxiliary["body_butt"].base = {Vector3(2, 0, 0)};
+
+    const std::vector<TriShape> shapes{
+        {"Softbody", {}},
+        {"body_brs", {}},
+    };
+    bool threw = false;
+    try {
+        ValidateSoftbodyBodyTri(shapes, assets);
+    } catch (const std::runtime_error&) {
+        threw = true;
+    }
+    CHECK(threw);
+}
+
 TEST(ValidateSoftbodyBodyTri_RejectsPreRenamedBaseShapeAlias) {
     SoftbodyAssets assets;
     assets.body.base = {Vector3(0, 0, 0)};
