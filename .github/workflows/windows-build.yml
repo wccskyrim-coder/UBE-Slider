@@ -29,6 +29,22 @@ jobs:
         with:
           arch: x64
 
+      - name: Validate PowerShell audit helper syntax
+        shell: pwsh
+        run: |
+          $tokens = $null
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile(
+            (Join-Path $PWD "Run-GTSoftbodyAssetAudit.ps1"),
+            [ref]$tokens,
+            [ref]$errors
+          ) | Out-Null
+          if ($errors.Count -gt 0) {
+            $errors | Format-List *
+            throw "PowerShell audit helper syntax validation failed"
+          }
+
+
       - name: Bootstrap vcpkg
         shell: pwsh
         run: |
