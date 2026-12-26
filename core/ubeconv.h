@@ -219,6 +219,9 @@ struct SoftbodyAssets {
 };
 SliderBody MergeMorphSurfaces(const std::vector<const SliderBody*>& bodies);
 std::unique_ptr<SoftbodyAssets> LoadSoftbodyAssets(const std::vector<std::filesystem::path>& roots);
+// Validates the GT Softbody BodySlide TRI against target Shape vertex counts and morph identities.
+// Requires one Softbody entry; validates auxiliary entries when present.
+void ValidateSoftbodyBodyTri(const std::vector<TriShape>& shapes, const SoftbodyAssets& assets);
 // Maps an existing UBE body mesh onto the GT Softbody target index space. The returned vector
 // has one entry per GT target vertex: -1 means removed; non-negative values are compact output
 // indices. Throws unless every existing vertex maps uniquely within tolerance and its triangles
