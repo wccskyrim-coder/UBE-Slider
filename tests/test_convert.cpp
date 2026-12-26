@@ -437,6 +437,23 @@ TEST(ValidateSoftbodyBodyTri_RejectsDuplicateShapesAndMissingMainBody) {
     CHECK(missingThrew);
 }
 
+TEST(ValidateSoftbodyBodyTri_RejectsPreRenamedBaseShapeAlias) {
+    SoftbodyAssets assets;
+    assets.body.base = {Vector3(0, 0, 0)};
+
+    const std::vector<TriShape> shapes{
+        {"Softbody", {}},
+        {"BaseShape", {}},
+    };
+    bool threw = false;
+    try {
+        ValidateSoftbodyBodyTri(shapes, assets);
+    } catch (const std::runtime_error&) {
+        threw = true;
+    }
+    CHECK(threw);
+}
+
 TEST(MergeBodies_MergesBonesByName) {
     SliderBody a, b;
     a.base = {Vector3(0, 0, 0)};
