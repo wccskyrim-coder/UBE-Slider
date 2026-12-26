@@ -320,6 +320,38 @@ TEST(DeriveSoftbodyBodyKeepMap_RejectsNonSubsetTriangleTopology) {
     CHECK(threw);
 }
 
+TEST(DeriveSoftbodyBodyKeepMap_RejectsVerticesOutsideMatchTolerance) {
+    const std::vector<Vector3> existingVerts{Vector3(0, 0, 0)};
+    const std::vector<nifly::Triangle> existingTris;
+    const std::vector<Vector3> targetVerts{Vector3(2, 0, 0), Vector3(3, 0, 0)};
+    const std::vector<nifly::Triangle> targetTris;
+
+    bool threw = false;
+    try {
+        (void)DeriveSoftbodyBodyKeepMap(existingVerts, existingTris, targetVerts, targetTris);
+    } catch (const std::runtime_error&) {
+        threw = true;
+    }
+    CHECK(threw);
+}
+
+TEST(DeriveSoftbodyBodyKeepMap_RejectsManyToOneVertexMatches) {
+    const std::vector<Vector3> existingVerts{
+        Vector3(0, 0, 0), Vector3(0.1f, 0, 0)};
+    const std::vector<nifly::Triangle> existingTris;
+    const std::vector<Vector3> targetVerts{
+        Vector3(0, 0, 0), Vector3(1, 0, 0), Vector3(0, 1, 0)};
+    const std::vector<nifly::Triangle> targetTris;
+
+    bool threw = false;
+    try {
+        (void)DeriveSoftbodyBodyKeepMap(existingVerts, existingTris, targetVerts, targetTris);
+    } catch (const std::runtime_error&) {
+        threw = true;
+    }
+    CHECK(threw);
+}
+
 TEST(MergeBodies_MergesBonesByName) {
     SliderBody a, b;
     a.base = {Vector3(0, 0, 0)};
