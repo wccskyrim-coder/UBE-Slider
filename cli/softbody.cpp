@@ -293,7 +293,7 @@ namespace {
 
 int SoftbodyAudit(int argc, char** argv) {
     std::vector<fs::path> roots;
-    fs::path built0, built1;
+    fs::path built0, built1, builtTri;
     for (int i = 2; i < argc; ++i) {
         const std::string arg = argv[i];
         if (arg == "--root" && i + 1 < argc) {
@@ -302,13 +302,15 @@ int SoftbodyAudit(int argc, char** argv) {
             built0 = argv[++i];
         } else if (arg == "--built1" && i + 1 < argc) {
             built1 = argv[++i];
+        } else if (arg == "--builtTri" && i + 1 < argc) {
+            builtTri = argv[++i];
         } else {
             throw std::invalid_argument("softbody-audit: unknown or incomplete option: " + arg);
         }
     }
     if (roots.empty()) {
         std::fprintf(stderr,
-                     "usage: ubeconv-cli softbody-audit --root <BodySlide directory> [--root <additional BodySlide directory> ...] [--built0 <femalebody_tangent_0.nif>] [--built1 <femalebody_tangent_1.nif>]\n");
+                     "usage: ubeconv-cli softbody-audit --root <BodySlide directory> [--root <additional BodySlide directory> ...] [--built0 <femalebody_tangent_0.nif>] [--built1 <femalebody_tangent_1.nif>] [--builtTri <femalebody_tangent.tri>]\n");
         return 2;
     }
 
@@ -379,8 +381,26 @@ int SoftbodyAudit(int argc, char** argv) {
     if (built0.empty() && built1.empty())
         std::printf("\n[Built output validation] No --built0/--built1 NIF supplied; output-shape validation not run.\n");
 
+    bool builtTriOk = true;
+    if (!builtTri.empty()) {
+        try {
+            const auto triShapes = ubeconv::ReadTri(builtTri);
+            ubeconv::ValidateSoftbodyBodyTri(triShapes, *profile);
+            std::size_t morphCount = 0;
+            for (const auto& shape : triShapes) morphCount += shape.morphs.size();
+            std::printf("\n[Built body TRI] PASS - %zu Shapes, %zu morphs validated: %s\n",
+                        triShapes.size(), morphCount, ubeconv::PathText(builtTri).c_str());
+        } catch (const std::exception& ex) {
+            std::printf("\n[Built body TRI] FAIL - %s\n", ex.what());
+            builtTriOk = false;
+        }
+    } else {
+        std::printf("\n[Built body TRI] Not supplied; TRI validation not run.\n");
+    }
+
     std::printf("\n[Audit complete]\n"
                 "  This command inspects the UBE-Necoco asset set only. It does not convert or overwrite any meshes.\n"
-                "  When built NIFs are supplied, it validates Softbody plus body_brs/body_butt/body_VaginaOut/body_rigid.\n");
-    return !builtOutputsOk ? 3 : (ubeBodyTopologyOk ? 0 : 4);
+                "  When built NIFs are supplied, it validates Softbody plus body_brs/body_butt/body_VaginaOut/body_rigid.\n"
+                "  When --builtTri is supplied, it validates body TRI shape/morph indices and values before conversion.\n");
+    return !builtOutputsOk ? 3 : (!builtTriOk ? 5 : (ubeBodyTopologyOk ? 0 : 4));
 }
