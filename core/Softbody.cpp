@@ -267,6 +267,11 @@ void ValidateSoftbodyBodyTri(const std::vector<TriShape>& shapes, const Softbody
 
     if (mainBodyCount != 1)
         throw std::runtime_error("GT Softbody BodySlide TRI must contain exactly one Softbody body morph shape");
+
+    for (const auto& [name, vertexCount] : expectedVertexCounts) {
+        if (!seenShapes.contains(name))
+            throw std::runtime_error("GT Softbody BodySlide TRI is missing required body Shape: " + name);
+    }
 }
 
 std::vector<std::int32_t> DeriveSoftbodyBodyKeepMap(
