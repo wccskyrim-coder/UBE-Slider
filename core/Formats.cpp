@@ -8,8 +8,9 @@
 #include <cstdio>
 #include <cstring>
 #include <fstream>
-#include <stdexcept>
+#include <limits>
 #include <set>
+#include <stdexcept>
 
 namespace ubeconv {
 
@@ -175,27 +176,85 @@ std::vector<BodyPreset> ReadPresets(const std::filesystem::path& file) {
 }
 
 void WriteTri(const std::filesystem::path& file, const std::vector<TriShape>& shapes) {
+    Checked16(shapes.size(), "TRI shape count");
+
+    // Validate and calculate every multiplier before opening the destination, so invalid input cannot
+    // leave a truncated or partially written TRI behind.
+    std::set<std::string> seenShapes;
+    std::vector<std::vector<float>> multipliers;
+    multipliers.reserve(shapes.size());
+    for (const auto& shape : shapes) {
+        if (shape.name.empty())
+            throw std::runtime_error("cannot write TRI with an empty Shape name");
+        if (!seenShapes.insert(shape.name).second)
+            throw std::runtime_error("cannot write TRI with duplicate Shape name: " + shape.name);
+        if (shape.name.size() > 255)
+            throw std::runtime_error("TRI Shape name longer than 255 bytes: " + shape.name);
+        Checked16(shape.morphs.size(), "TRI morph count");
+
+        std::set<std::string> seenMorphs;
+        std::vector<float> shapeMultipliers;
+        shapeMultipliers.reserve(shape.morphs.size());
+        for (const auto& morph : shape.morphs) {
+            if (morph.name.empty())
+                throw std::runtime_error("cannot write TRI with an empty morph name in Shape: " + shape.name);
+            if (!seenMorphs.insert(morph.name).second)
+                throw std::runtime_error("cannot write TRI with duplicate morph in Shape '" +
+                                         shape.name + "': " + morph.name);
+            if (morph.name.size() > 255)
+                throw std::runtime_error("TRI morph name longer than 255 bytes: " + morph.name);
+            Checked16(morph.diff.size(), "TRI vertex count");
+
+            double maxAbs = 0.0;
+            for (const auto& [index, delta] : morph.diff) {
+                Checked16(index, "TRI vertex index");
+                if (!std::isfinite(delta.x) || !std::isfinite(delta.y) || !std::isfinite(delta.z))
+                    throw std::runtime_error("cannot write non-finite TRI morph delta: " +
+                                             shape.name + " / " + morph.name);
+                maxAbs = std::max({maxAbs, std::abs(static_cast<double>(delta.x)),
+                                   std::abs(static_cast<double>(delta.y)),
+                                   std::abs(static_cast<double>(delta.z))});
+            }
+
+            float mult = 1.0f;
+            if (maxAbs > 0.0) {
+                mult = static_cast<float>(maxAbs / 32767.0);
+                // TRI stores the multiplier as float. Preserve the smallest representable deltas
+                // instead of allowing the scale to underflow to zero.
+                if (mult == 0.0f) mult = std::numeric_limits<float>::denorm_min();
+                if (!std::isfinite(mult) || mult <= 0.0f)
+                    throw std::runtime_error("cannot represent TRI morph multiplier: " +
+                                             shape.name + " / " + morph.name);
+            }
+            shapeMultipliers.push_back(mult);
+        }
+        multipliers.push_back(std::move(shapeMultipliers));
+    }
+
     std::ofstream out(file, std::ios::binary);
     if (!out) throw std::runtime_error("cannot write " + PathText(file));
     out.write("PIRT", 4);
     Write(out, Checked16(shapes.size(), "TRI shape count"));
-    for (const auto& shape : shapes) {
+    for (std::size_t s = 0; s < shapes.size(); ++s) {
+        const auto& shape = shapes[s];
         WriteName8(out, shape.name);
         Write(out, Checked16(shape.morphs.size(), "TRI morph count"));
-        for (const auto& morph : shape.morphs) {
+        for (std::size_t m = 0; m < shape.morphs.size(); ++m) {
+            const auto& morph = shape.morphs[m];
+            const float mult = multipliers[s][m];
             WriteName8(out, morph.name);
-            float maxAbs = 0.0f;
-            for (const auto& [i, v] : morph.diff) {
-                maxAbs = std::max({maxAbs, std::abs(v.x), std::abs(v.y), std::abs(v.z)});
-            }
-            const float mult = maxAbs > 0.0f ? maxAbs / 32767.0f : 1.0f;
             Write(out, mult);
             Write(out, Checked16(morph.diff.size(), "TRI vertex count"));
-            for (const auto& [index, v] : Sorted(morph.diff)) {
+            for (const auto& [index, delta] : Sorted(morph.diff)) {
                 Write(out, Checked16(index, "TRI vertex index"));
-                Write(out, static_cast<std::int16_t>(std::lround(v.x / mult)));
-                Write(out, static_cast<std::int16_t>(std::lround(v.y / mult)));
-                Write(out, static_cast<std::int16_t>(std::lround(v.z / mult)));
+                const auto quantize = [mult](float value) {
+                    const double scaled = static_cast<double>(value) / static_cast<double>(mult);
+                    const double bounded = std::clamp(scaled, -32767.0, 32767.0);
+                    return static_cast<std::int16_t>(std::lround(bounded));
+                };
+                Write(out, quantize(delta.x));
+                Write(out, quantize(delta.y));
+                Write(out, quantize(delta.z));
             }
         }
     }

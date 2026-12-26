@@ -53,6 +53,30 @@ namespace {
         put(uvMorphCount);
         if (extraTrailingByte) put(std::uint8_t(0xAA));
     }
+
+    void WriteRawTriWithNames(const std::filesystem::path& file,
+                              const std::vector<std::pair<std::string, std::vector<std::string>>>& shapes) {
+        std::ofstream out(file, std::ios::binary);
+        const auto put = [&](auto value) {
+            out.write(reinterpret_cast<const char*>(&value), sizeof(value));
+        };
+        const auto putName = [&](const std::string& name) {
+            put(static_cast<std::uint8_t>(name.size()));
+            out.write(name.data(), static_cast<std::streamsize>(name.size()));
+        };
+        out.write("PIRT", 4);
+        put(static_cast<std::uint16_t>(shapes.size()));
+        for (const auto& [shapeName, morphNames] : shapes) {
+            putName(shapeName);
+            put(static_cast<std::uint16_t>(morphNames.size()));
+            for (const auto& morphName : morphNames) {
+                putName(morphName);
+                put(1.0f);
+                put(std::uint16_t(0));
+            }
+        }
+        put(std::uint16_t(0));
+    }
 }
 
 TEST(Osd_RoundTrip) {
@@ -190,10 +214,10 @@ TEST(Tri_RejectsDuplicateAndEmptyShapeOrMorphNames) {
     const auto emptyShapeFile = Temp("ubeconv_bad_tri_empty_shape.tri");
     const auto emptyMorphFile = Temp("ubeconv_bad_tri_empty_morph.tri");
 
-    WriteTri(duplicateShapeFile, {{"Softbody", {}}, {"Softbody", {}}});
-    WriteTri(duplicateMorphFile, {{"Softbody", {{"Breasts", {}}, {"Breasts", {}}}}});
-    WriteTri(emptyShapeFile, {{"", {}}});
-    WriteTri(emptyMorphFile, {{"Softbody", {{ "", {} }}}});
+    WriteRawTriWithNames(duplicateShapeFile, {{"Softbody", {}}, {"Softbody", {}}});
+    WriteRawTriWithNames(duplicateMorphFile, {{"Softbody", {"Breasts", "Breasts"}}});
+    WriteRawTriWithNames(emptyShapeFile, {{"", {}}});
+    WriteRawTriWithNames(emptyMorphFile, {{"Softbody", {""}}});
 
     for (const auto& file : {duplicateShapeFile, duplicateMorphFile, emptyShapeFile, emptyMorphFile}) {
         bool threw = false;
@@ -204,6 +228,68 @@ TEST(Tri_RejectsDuplicateAndEmptyShapeOrMorphNames) {
         }
         CHECK(threw);
         std::filesystem::remove(file);
+    }
+}
+
+TEST(Tri_WriteRejectsNonFiniteMorphDeltasWithoutCreatingOutput) {
+    const auto nanFile = Temp("ubeconv_write_tri_nan_delta.tri");
+    const auto infiniteFile = Temp("ubeconv_write_tri_infinite_delta.tri");
+    const std::vector<TriShape> nanShapes{
+        {"Armor", {{"Breasts", {{0, Vector3(std::numeric_limits<float>::quiet_NaN(), 0, 0)}}}}},
+    };
+    const std::vector<TriShape> infiniteShapes{
+        {"Armor", {{"Breasts", {{0, Vector3(0, std::numeric_limits<float>::infinity(), 0)}}}}},
+    };
+
+    for (const auto& [file, shapes] : {
+             std::pair{nanFile, nanShapes}, std::pair{infiniteFile, infiniteShapes}}) {
+        std::filesystem::remove(file);
+        bool threw = false;
+        try {
+            WriteTri(file, shapes);
+        } catch (const std::runtime_error&) {
+            threw = true;
+        }
+        CHECK(threw);
+        CHECK(!std::filesystem::exists(file));
+    }
+}
+
+TEST(Tri_RoundTripsSubnormalMorphDeltas) {
+    const auto file = Temp("ubeconv_test_tri_subnormal.tri");
+    const float smallest = std::numeric_limits<float>::denorm_min();
+    CHECK(smallest > 0.0f);
+
+    const std::vector<TriShape> shapes{
+        {"Armor", {{"Tiny", {{0, Vector3(smallest, -smallest, smallest)}}}}},
+    };
+    WriteTri(file, shapes);
+    const auto back = ReadTri(file);
+    CHECK(back.size() == 1);
+    CHECK(back[0].morphs[0].diff.at(0).x == smallest);
+    CHECK(back[0].morphs[0].diff.at(0).y == -smallest);
+    CHECK(back[0].morphs[0].diff.at(0).z == smallest);
+    std::filesystem::remove(file);
+}
+
+TEST(Tri_WriteRejectsDuplicateAndEmptyNames) {
+    const auto file = Temp("ubeconv_write_tri_invalid_names.tri");
+    const std::vector<std::vector<TriShape>> invalid{
+        {{"", {}}},
+        {{"Armor", {}}, {"Armor", {}}},
+        {{"Armor", {{ "", {} }}}},
+        {{"Armor", {{"Breasts", {}}, {"Breasts", {}}}}},
+    };
+    for (const auto& shapes : invalid) {
+        std::filesystem::remove(file);
+        bool threw = false;
+        try {
+            WriteTri(file, shapes);
+        } catch (const std::runtime_error&) {
+            threw = true;
+        }
+        CHECK(threw);
+        CHECK(!std::filesystem::exists(file));
     }
 }
 
