@@ -257,11 +257,12 @@ exit code 0.
 - For both built weight variants, `Softbody` and all four auxiliary target Shapes
   (`body_brs`, `body_butt`, `body_VaginaOut`, `body_rigid`) have the expected vertex
   positions, topology, bones, and per-vertex weights.
-- When `--builtTri` is supplied, the generated BodySlide TRI contains exactly one
-  `Softbody` entry and all four required auxiliary entries (`body_brs`, `body_butt`,
-  `body_VaginaOut`, `body_rigid`), with no conflicting pre-renamed `BaseShape`;
-  recognized body/auxiliary morph indices are within their OSP vertex counts; shape and
-  morph names are unique; and all morph deltas are finite.
+- When `--builtTri` is supplied, the generated BodySlide TRI contains position-morph
+  entries for exactly one `Softbody` Shape and all four required auxiliary Shapes
+  (`body_brs`, `body_butt`, `body_VaginaOut`, `body_rigid`), with no conflicting
+  pre-renamed `BaseShape`. Position and UV morph sections are parsed separately;
+  both are preserved through TRI merge/remap operations, and recognized body/auxiliary
+  indices, names, multipliers and deltas are validated before conversion.
 - The audit ends with `[Audit complete]` and returns exit code 0.
 
 Exit code 3 means at least one supplied built Shape did not match the OSP/OSD-derived target

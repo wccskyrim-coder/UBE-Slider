@@ -223,6 +223,14 @@ namespace {
     bool InspectBuiltSet(const char* label, const fs::path& file,
                          const std::vector<const ubeconv::SliderBody*>& shapes, int variant) {
         std::printf("\n========== %s ==========\n", label);
+        nifly::NifFile inventory;
+        if (inventory.Load(file) != 0)
+            throw std::runtime_error("cannot load built NIF: " + ubeconv::PathText(file));
+        const auto actualShapes = inventory.GetShapes();
+        std::printf("  NIF Shape inventory (%zu):", actualShapes.size());
+        for (const auto* actualShape : actualShapes)
+            std::printf(" %s", actualShape->name.get().c_str());
+        std::printf("\n");
         bool pass = true;
         for (const auto* shape : shapes)
             pass = InspectBuiltShape(label, file, *shape, variant) && pass;

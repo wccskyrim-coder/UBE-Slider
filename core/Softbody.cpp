@@ -245,35 +245,47 @@ void ValidateSoftbodyBodyTri(const std::vector<TriShape>& shapes, const Softbody
         if (!seenShapes.insert(shape.name).second)
             throw std::runtime_error("duplicate shape in GT Softbody body TRI: " + shape.name);
         const auto expected = expectedVertexCounts.find(shape.name);
-        if (shape.name == "Softbody") ++mainBodyCount;
+        if (shape.name == "Softbody" && !shape.morphs.empty()) ++mainBodyCount;
 
-        std::set<std::string> seenMorphs;
-        for (const auto& morph : shape.morphs) {
-            if (morph.name.empty())
-                throw std::runtime_error("GT Softbody body TRI contains an empty morph name: " + shape.name);
-            if (!seenMorphs.insert(morph.name).second)
-                throw std::runtime_error("duplicate morph in GT Softbody body TRI shape '" +
-                                         shape.name + "': " + morph.name);
-            for (const auto& [vertex, delta] : morph.diff) {
-                if (expected != expectedVertexCounts.end() && vertex >= expected->second)
-                    throw std::runtime_error("GT Softbody body TRI morph index exceeds target vertex count: " +
-                                             shape.name + " / " + morph.name);
-                if (!std::isfinite(delta.x) || !std::isfinite(delta.y) || !std::isfinite(delta.z))
-                    throw std::runtime_error("GT Softbody body TRI contains a non-finite morph delta: " +
-                                             shape.name + " / " + morph.name);
+        const auto validateMorphs = [&](const std::vector<TriMorph>& morphs, const char* kind, bool uv) {
+            std::set<std::string> seenMorphs;
+            for (const auto& morph : morphs) {
+                if (morph.name.empty())
+                    throw std::runtime_error(std::string("GT Softbody body TRI contains an empty ") +
+                                             kind + " morph name: " + shape.name);
+                if (!seenMorphs.insert(morph.name).second)
+                    throw std::runtime_error(std::string("duplicate ") + kind +
+                                             " morph in GT Softbody body TRI shape '" +
+                                             shape.name + "': " + morph.name);
+                for (const auto& [vertex, delta] : morph.diff) {
+                    if (expected != expectedVertexCounts.end() && vertex >= expected->second)
+                        throw std::runtime_error(std::string("GT Softbody body TRI ") + kind +
+                                                 " morph index exceeds target vertex count: " +
+                                                 shape.name + " / " + morph.name);
+                    if (!std::isfinite(delta.x) || !std::isfinite(delta.y) ||
+                        !std::isfinite(delta.z) || (uv && delta.z != 0.0f))
+                        throw std::runtime_error(std::string("GT Softbody body TRI contains an invalid ") +
+                                                 kind + " morph delta: " + shape.name + " / " + morph.name);
+                }
             }
-        }
+        };
+        validateMorphs(shape.morphs, "position", false);
+        validateMorphs(shape.uvMorphs, "UV", true);
     }
 
     if (mainBodyCount != 1)
-        throw std::runtime_error("GT Softbody BodySlide TRI must contain exactly one Softbody body morph shape");
+        throw std::runtime_error("GT Softbody BodySlide TRI must contain exactly one Softbody position-morph shape");
 
     for (const auto& expected : expectedVertexCounts) {
         const auto& name = expected.first;
-        if (!seenShapes.contains(name))
-            throw std::runtime_error("GT Softbody BodySlide TRI is missing required body Shape: " + name);
+        const auto found = std::ranges::find_if(shapes, [&](const TriShape& shape) {
+            return shape.name == name && !shape.morphs.empty();
+        });
+        if (found == shapes.end())
+            throw std::runtime_error("GT Softbody BodySlide TRI is missing required position-morph Shape: " + name);
     }
 }
+
 
 std::vector<std::int32_t> DeriveSoftbodyBodyKeepMap(
     const std::vector<Vector3>& existingVerts, const std::vector<nifly::Triangle>& existingTris,
@@ -289,6 +301,7 @@ std::vector<std::int32_t> DeriveSoftbodyBodyKeepMap(
     PointIndex targetIndex(targetVerts);
     std::vector<std::uint32_t> oldToTarget(existingVerts.size(), std::numeric_limits<std::uint32_t>::max());
     std::vector<bool> matched(targetVerts.size(), false);
+    std::vector<std::int32_t> matchedBy(targetVerts.size(), -1);
     constexpr float kMaximumBodyVertexMatchDistance = 1.0f;
     for (std::size_t oldVertex = 0; oldVertex < existingVerts.size(); ++oldVertex) {
         const float distance = targetIndex.NearestDistance(existingVerts[oldVertex]);
@@ -301,8 +314,12 @@ std::vector<std::int32_t> DeriveSoftbodyBodyKeepMap(
             throw std::runtime_error("UBE BaseShape vertex has no GT Softbody correspondence");
         const auto targetVertex = hits.front().index;
         if (matched[targetVertex])
-            throw std::runtime_error("UBE BaseShape has ambiguous duplicate vertex matches in GT Softbody");
+            throw std::runtime_error("UBE BaseShape vertices " + std::to_string(matchedBy[targetVertex]) +
+                                     " and " + std::to_string(oldVertex) +
+                                     " both select GT Softbody vertex " + std::to_string(targetVertex) +
+                                     " as their nearest correspondence");
         matched[targetVertex] = true;
+        matchedBy[targetVertex] = static_cast<std::int32_t>(oldVertex);
         oldToTarget[oldVertex] = targetVertex;
     }
 

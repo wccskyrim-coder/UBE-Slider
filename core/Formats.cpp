@@ -200,11 +200,12 @@ std::vector<BodyPreset> ReadPresets(const std::filesystem::path& file) {
 void WriteTri(const std::filesystem::path& file, const std::vector<TriShape>& shapes) {
     Checked16(shapes.size(), "TRI shape count");
 
-    // Validate and calculate every multiplier before opening the destination, so invalid input cannot
-    // leave a truncated or partially written TRI behind.
     std::set<std::string> seenShapes;
-    std::vector<std::vector<float>> multipliers;
-    multipliers.reserve(shapes.size());
+    std::vector<std::vector<float>> positionMultipliers, uvMultipliers;
+    positionMultipliers.reserve(shapes.size());
+    uvMultipliers.reserve(shapes.size());
+
+    // Validate every record and calculate scales before opening the destination file.
     for (const auto& shape : shapes) {
         if (shape.name.empty())
             throw std::runtime_error("cannot write TRI with an empty Shape name");
@@ -213,74 +214,112 @@ void WriteTri(const std::filesystem::path& file, const std::vector<TriShape>& sh
         if (shape.name.size() > 255)
             throw std::runtime_error("TRI Shape name longer than 255 bytes: " + shape.name);
         Checked16(shape.morphs.size(), "TRI morph count");
+        Checked16(shape.uvMorphs.size(), "TRI UV morph count");
 
-        std::set<std::string> seenMorphs;
-        std::vector<float> shapeMultipliers;
-        shapeMultipliers.reserve(shape.morphs.size());
-        for (const auto& morph : shape.morphs) {
-            if (morph.name.empty())
-                throw std::runtime_error("cannot write TRI with an empty morph name in Shape: " + shape.name);
-            if (!seenMorphs.insert(morph.name).second)
-                throw std::runtime_error("cannot write TRI with duplicate morph in Shape '" +
-                                         shape.name + "': " + morph.name);
-            if (morph.name.size() > 255)
-                throw std::runtime_error("TRI morph name longer than 255 bytes: " + morph.name);
-            Checked16(morph.diff.size(), "TRI vertex count");
+        const auto validateMorphs = [&](const std::vector<TriMorph>& morphs, bool uv,
+                                        std::vector<float>& scales) {
+            std::set<std::string> seenMorphs;
+            scales.reserve(morphs.size());
+            for (const auto& morph : morphs) {
+                if (morph.name.empty())
+                    throw std::runtime_error("cannot write TRI with an empty morph name in Shape: " + shape.name);
+                if (!seenMorphs.insert(morph.name).second)
+                    throw std::runtime_error("cannot write TRI with duplicate morph in Shape '" +
+                                             shape.name + "': " + morph.name);
+                if (morph.name.size() > 255)
+                    throw std::runtime_error("TRI morph name longer than 255 bytes: " + morph.name);
+                Checked16(morph.diff.size(), uv ? "TRI UV vertex count" : "TRI vertex count");
 
-            double maxAbs = 0.0;
-            for (const auto& [index, delta] : morph.diff) {
-                Checked16(index, "TRI vertex index");
-                if (!std::isfinite(delta.x) || !std::isfinite(delta.y) || !std::isfinite(delta.z))
-                    throw std::runtime_error("cannot write non-finite TRI morph delta: " +
-                                             shape.name + " / " + morph.name);
-                maxAbs = std::max({maxAbs, std::abs(static_cast<double>(delta.x)),
-                                   std::abs(static_cast<double>(delta.y)),
-                                   std::abs(static_cast<double>(delta.z))});
+                double maxAbs = 0.0;
+                for (const auto& [index, delta] : morph.diff) {
+                    Checked16(index, uv ? "TRI UV vertex index" : "TRI vertex index");
+                    if (!std::isfinite(delta.x) || !std::isfinite(delta.y) || !std::isfinite(delta.z))
+                        throw std::runtime_error("cannot write non-finite TRI morph delta: " +
+                                                 shape.name + " / " + morph.name);
+                    if (uv && delta.z != 0.0f)
+                        throw std::runtime_error("cannot write TRI UV morph with non-zero z delta: " +
+                                                 shape.name + " / " + morph.name);
+                    maxAbs = std::max({maxAbs, std::abs(static_cast<double>(delta.x)),
+                                       std::abs(static_cast<double>(delta.y)),
+                                       uv ? 0.0 : std::abs(static_cast<double>(delta.z))});
+                }
+
+                float mult = 1.0f;
+                if (maxAbs > 0.0) {
+                    mult = static_cast<float>(maxAbs / 32767.0);
+                    if (mult == 0.0f) mult = std::numeric_limits<float>::denorm_min();
+                    if (!std::isfinite(mult) || mult <= 0.0f)
+                        throw std::runtime_error("cannot represent TRI morph multiplier: " +
+                                                 shape.name + " / " + morph.name);
+                }
+                scales.push_back(mult);
             }
+        };
 
-            float mult = 1.0f;
-            if (maxAbs > 0.0) {
-                mult = static_cast<float>(maxAbs / 32767.0);
-                // TRI stores the multiplier as float. Preserve the smallest representable deltas
-                // instead of allowing the scale to underflow to zero.
-                if (mult == 0.0f) mult = std::numeric_limits<float>::denorm_min();
-                if (!std::isfinite(mult) || mult <= 0.0f)
-                    throw std::runtime_error("cannot represent TRI morph multiplier: " +
-                                             shape.name + " / " + morph.name);
-            }
-            shapeMultipliers.push_back(mult);
-        }
-        multipliers.push_back(std::move(shapeMultipliers));
+        std::vector<float> positionScales, uvScales;
+        validateMorphs(shape.morphs, false, positionScales);
+        validateMorphs(shape.uvMorphs, true, uvScales);
+        positionMultipliers.push_back(std::move(positionScales));
+        uvMultipliers.push_back(std::move(uvScales));
     }
+
+    const auto quantize = [](float value, float mult) {
+        const double scaled = static_cast<double>(value) / static_cast<double>(mult);
+        const double bounded = std::clamp(scaled, -32767.0, 32767.0);
+        return static_cast<std::int16_t>(std::lround(bounded));
+    };
+
+    const auto positionShapeCount = static_cast<std::uint16_t>(
+        std::ranges::count_if(shapes, [](const TriShape& shape) { return !shape.morphs.empty(); }));
+    const auto uvShapeCount = static_cast<std::uint16_t>(
+        std::ranges::count_if(shapes, [](const TriShape& shape) { return !shape.uvMorphs.empty(); }));
 
     std::ofstream out(file, std::ios::binary);
     if (!out) throw std::runtime_error("cannot write " + PathText(file));
     out.write("PIRT", 4);
-    Write(out, Checked16(shapes.size(), "TRI shape count"));
+    Write(out, positionShapeCount);
     for (std::size_t s = 0; s < shapes.size(); ++s) {
         const auto& shape = shapes[s];
+        if (shape.morphs.empty()) continue;
         WriteName8(out, shape.name);
         Write(out, Checked16(shape.morphs.size(), "TRI morph count"));
         for (std::size_t m = 0; m < shape.morphs.size(); ++m) {
             const auto& morph = shape.morphs[m];
-            const float mult = multipliers[s][m];
+            const float mult = positionMultipliers[s][m];
             WriteName8(out, morph.name);
             Write(out, mult);
             Write(out, Checked16(morph.diff.size(), "TRI vertex count"));
             for (const auto& [index, delta] : Sorted(morph.diff)) {
                 Write(out, Checked16(index, "TRI vertex index"));
-                const auto quantize = [mult](float value) {
-                    const double scaled = static_cast<double>(value) / static_cast<double>(mult);
-                    const double bounded = std::clamp(scaled, -32767.0, 32767.0);
-                    return static_cast<std::int16_t>(std::lround(bounded));
-                };
-                Write(out, quantize(delta.x));
-                Write(out, quantize(delta.y));
-                Write(out, quantize(delta.z));
+                Write(out, quantize(delta.x, mult));
+                Write(out, quantize(delta.y, mult));
+                Write(out, quantize(delta.z, mult));
             }
         }
     }
-    Write<std::uint16_t>(out, 0);  // UV morph count, always 0 here
+
+    // BodySlide stores UV morphs in a separate section. Each entry has an index and two
+    // signed components (x/y), unlike the three-component position section.
+    Write(out, uvShapeCount);
+    for (std::size_t s = 0; s < shapes.size(); ++s) {
+        const auto& shape = shapes[s];
+        if (shape.uvMorphs.empty()) continue;
+        WriteName8(out, shape.name);
+        Write(out, Checked16(shape.uvMorphs.size(), "TRI UV morph count"));
+        for (std::size_t m = 0; m < shape.uvMorphs.size(); ++m) {
+            const auto& morph = shape.uvMorphs[m];
+            const float mult = uvMultipliers[s][m];
+            WriteName8(out, morph.name);
+            Write(out, mult);
+            Write(out, Checked16(morph.diff.size(), "TRI UV vertex count"));
+            for (const auto& [index, delta] : Sorted(morph.diff)) {
+                Write(out, Checked16(index, "TRI UV vertex index"));
+                Write(out, quantize(delta.x, mult));
+                Write(out, quantize(delta.y, mult));
+            }
+        }
+    }
+
     out.close();
     if (!out) throw std::runtime_error("write failed: " + PathText(file));
 }
@@ -291,14 +330,15 @@ std::vector<TriShape> ReadTri(const std::filesystem::path& file) {
     char magic[4]{};
     in.read(magic, 4);
     if (!in || std::string(magic, 4) != "PIRT") throw std::runtime_error("not a TRI file: " + PathText(file));
+
     std::vector<TriShape> shapes(Read<std::uint16_t>(in));
-    std::set<std::string> seenShapes;
+    std::set<std::string> seenPositionShapes;
     for (auto& shape : shapes) {
         shape.name = ReadName8(in);
         if (shape.name.empty())
             throw std::runtime_error("TRI contains an empty Shape name: " + PathText(file));
-        if (!seenShapes.insert(shape.name).second)
-            throw std::runtime_error("duplicate Shape in TRI: " + shape.name);
+        if (!seenPositionShapes.insert(shape.name).second)
+            throw std::runtime_error("duplicate Shape in TRI position section: " + shape.name);
         shape.morphs.resize(Read<std::uint16_t>(in));
         std::set<std::string> seenMorphs;
         for (auto& morph : shape.morphs) {
@@ -323,16 +363,51 @@ std::vector<TriShape> ReadTri(const std::filesystem::path& file) {
         }
     }
 
-    // This reader/writer currently supports vertex morphs only. Do not silently discard UV morph data.
-    const auto uvMorphCount = Read<std::uint16_t>(in);
-    if (uvMorphCount != 0)
-        throw std::runtime_error("TRI contains unsupported UV morph records (" +
-                                 std::to_string(uvMorphCount) + "): " + PathText(file));
+    // This count is the number of Shapes in the UV section, not the number of UV Morph records.
+    const auto uvShapeCount = Read<std::uint16_t>(in);
+    std::set<std::string> seenUvShapes;
+    for (std::uint16_t s = 0; s < uvShapeCount; ++s) {
+        const auto shapeName = ReadName8(in);
+        if (shapeName.empty())
+            throw std::runtime_error("TRI UV section contains an empty Shape name: " + PathText(file));
+        if (!seenUvShapes.insert(shapeName).second)
+            throw std::runtime_error("duplicate Shape in TRI UV section: " + shapeName);
+
+        auto found = std::ranges::find_if(shapes, [&](const TriShape& shape) { return shape.name == shapeName; });
+        if (found == shapes.end()) {
+            shapes.push_back(TriShape{});
+            found = std::prev(shapes.end());
+            found->name = shapeName;
+        }
+
+        found->uvMorphs.resize(Read<std::uint16_t>(in));
+        std::set<std::string> seenUvMorphs;
+        for (auto& morph : found->uvMorphs) {
+            morph.name = ReadName8(in);
+            if (morph.name.empty())
+                throw std::runtime_error("TRI UV section contains an empty morph name in Shape: " + shapeName);
+            if (!seenUvMorphs.insert(morph.name).second)
+                throw std::runtime_error("duplicate UV morph in TRI Shape '" + shapeName + "': " + morph.name);
+            const auto mult = Read<float>(in);
+            if (!std::isfinite(mult) || mult <= 0.0f)
+                throw std::runtime_error("invalid TRI UV morph multiplier: " + morph.name);
+            const auto n = Read<std::uint16_t>(in);
+            for (std::uint16_t j = 0; j < n; ++j) {
+                const auto index = Read<std::uint16_t>(in);
+                const auto x = Read<std::int16_t>(in), y = Read<std::int16_t>(in);
+                const Vector3 delta(x * mult, y * mult, 0.0f);
+                if (!std::isfinite(delta.x) || !std::isfinite(delta.y))
+                    throw std::runtime_error("non-finite TRI UV morph delta: " + morph.name);
+                if (!morph.diff.emplace(index, delta).second)
+                    throw std::runtime_error("duplicate TRI UV vertex index in morph: " + morph.name);
+            }
+        }
+    }
+
     if (in.peek() != std::char_traits<char>::eof())
         throw std::runtime_error("unexpected trailing data in TRI file: " + PathText(file));
     return shapes;
 }
-
 
 std::vector<TriShape> RemapTriShapeVertices(const std::vector<TriShape>& shapes,
                                             const std::string& shapeName,
@@ -348,19 +423,23 @@ std::vector<TriShape> RemapTriShapeVertices(const std::vector<TriShape>& shapes,
     if (found == out.end())
         throw std::runtime_error("TRI shape is missing while remapping vertices: " + shapeName);
 
-    for (auto& morph : found->morphs) {
-        SparseDiff remapped;
-        for (const auto& [oldVertex, delta] : morph.diff) {
-            if (oldVertex >= oldToNew.size())
-                throw std::runtime_error("TRI morph index exceeds old vertex count: " + shapeName + " / " + morph.name);
-            const auto newVertex = oldToNew[oldVertex];
-            if (newVertex < -1)
-                throw std::runtime_error("TRI remap contains an invalid negative vertex index");
-            if (newVertex >= 0)
-                remapped[static_cast<std::uint32_t>(newVertex)] = delta;
+    const auto remapMorphs = [&](std::vector<TriMorph>& morphs) {
+        for (auto& morph : morphs) {
+            SparseDiff remapped;
+            for (const auto& [oldVertex, delta] : morph.diff) {
+                if (oldVertex >= oldToNew.size())
+                    throw std::runtime_error("TRI morph index exceeds old vertex count: " + shapeName + " / " + morph.name);
+                const auto newVertex = oldToNew[oldVertex];
+                if (newVertex < -1)
+                    throw std::runtime_error("TRI remap contains an invalid negative vertex index");
+                if (newVertex >= 0)
+                    remapped[static_cast<std::uint32_t>(newVertex)] = delta;
+            }
+            morph.diff = std::move(remapped);
         }
-        morph.diff = std::move(remapped);
-    }
+    };
+    remapMorphs(found->morphs);
+    remapMorphs(found->uvMorphs);
     return out;
 }
 
@@ -376,6 +455,21 @@ std::vector<TriShape> MergeTriShapes(const std::vector<TriShape>& base, const st
     const auto replace = [&](const std::string& shape) {
         return std::ranges::find(replaceShapes, shape) != replaceShapes.end();
     };
+    const auto mergeMorphs = [](std::vector<TriMorph>& target, const std::vector<TriMorph>& incoming,
+                                const std::string& shapeName, const char* kind) {
+        std::unordered_map<std::string, std::size_t> morphIndex;
+        for (std::size_t m = 0; m < target.size(); ++m) {
+            if (!morphIndex.emplace(target[m].name, m).second)
+                throw std::runtime_error(std::string("duplicate ") + kind + " morph in base TRI shape '" +
+                                         shapeName + "': " + target[m].name);
+        }
+        for (const auto& morph : incoming) {
+            const auto [m, newMorph] = morphIndex.emplace(morph.name, target.size());
+            if (newMorph) target.push_back(morph);
+            else target[m->second] = morph;
+        }
+    };
+
     for (const auto& incoming : overlay) {
         const auto [it, inserted] = shapeIndex.emplace(incoming.name, out.size());
         if (inserted) {
@@ -386,23 +480,16 @@ std::vector<TriShape> MergeTriShapes(const std::vector<TriShape>& base, const st
         auto& target = out[it->second];
         if (replace(incoming.name)) {
             target.morphs = incoming.morphs;
+            target.uvMorphs = incoming.uvMorphs;
             continue;
         }
 
-        std::unordered_map<std::string, std::size_t> morphIndex;
-        for (std::size_t m = 0; m < target.morphs.size(); ++m) {
-            if (!morphIndex.emplace(target.morphs[m].name, m).second)
-                throw std::runtime_error("duplicate morph in base TRI shape '" + target.name + "': " +
-                                         target.morphs[m].name);
-        }
-        for (const auto& morph : incoming.morphs) {
-            const auto [m, newMorph] = morphIndex.emplace(morph.name, target.morphs.size());
-            if (newMorph) target.morphs.push_back(morph);
-            else target.morphs[m->second] = morph;
-        }
+        mergeMorphs(target.morphs, incoming.morphs, target.name, "position");
+        mergeMorphs(target.uvMorphs, incoming.uvMorphs, target.name, "UV");
     }
     return out;
 }
+
 
 namespace {
     // FRTRI003 header after the magic: these int32 counts, then 16 reserved bytes.

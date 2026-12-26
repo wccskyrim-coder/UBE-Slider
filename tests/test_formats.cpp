@@ -80,6 +80,31 @@ namespace {
         if (extraTrailingByte) put(std::uint8_t(0xAA));
     }
 
+    void WriteRawTriWithUv(const std::filesystem::path& file, float multiplier,
+                           std::initializer_list<std::uint16_t> indices) {
+        std::ofstream out(file, std::ios::binary);
+        const auto put = [&](auto value) {
+            out.write(reinterpret_cast<const char*>(&value), sizeof(value));
+        };
+        const auto putName = [&](const std::string& name) {
+            put(static_cast<std::uint8_t>(name.size()));
+            out.write(name.data(), static_cast<std::streamsize>(name.size()));
+        };
+        out.write("PIRT", 4);
+        put(std::uint16_t(0));
+        put(std::uint16_t(1));
+        putName("Softbody");
+        put(std::uint16_t(1));
+        putName("UVTest");
+        put(multiplier);
+        put(static_cast<std::uint16_t>(indices.size()));
+        for (const auto index : indices) {
+            put(index);
+            put(std::int16_t(32767));
+            put(std::int16_t(-16384));
+        }
+    }
+
     void WriteRawTriWithNames(const std::filesystem::path& file,
                               const std::vector<std::pair<std::string, std::vector<std::string>>>& shapes) {
         std::ofstream out(file, std::ios::binary);
@@ -245,6 +270,51 @@ TEST(Tri_RoundTripWithinQuantisation) {
     CHECK(tail == 0);
 }
 
+TEST(Tri_RoundTripsUvMorphSections) {
+    const std::vector<TriShape> shapes{
+        {"Softbody",
+         {MakeMorph("Breasts", {{0, Vector3(1, 0, 0)}})},
+         {MakeMorph("UVShift", {{1, Vector3(0.25f, -0.5f, 0)}})}},
+        {"body_VaginaOut", {},
+         {MakeMorph("UVOnly", {{0, Vector3(-0.125f, 0.25f, 0)}})}},
+    };
+    const auto file = Temp("ubeconv_test_uv_morphs.tri");
+    WriteTri(file, shapes);
+    const auto back = ReadTri(file);
+    CHECK(back.size() == 2);
+    CHECK(back[0].morphs.size() == 1);
+    CHECK(back[0].uvMorphs.size() == 1);
+    CHECK(back[0].uvMorphs[0].name == "UVShift");
+    CHECK_NEAR(back[0].uvMorphs[0].diff.at(1).x, 0.25f, 1e-6f);
+    CHECK_NEAR(back[0].uvMorphs[0].diff.at(1).y, -0.5f, 1e-6f);
+    CHECK(back[0].uvMorphs[0].diff.at(1).z == 0.0f);
+    CHECK(back[1].morphs.empty());
+    CHECK(back[1].uvMorphs.size() == 1);
+    CHECK_NEAR(back[1].uvMorphs[0].diff.at(0).x, -0.125f, 1e-6f);
+    std::filesystem::remove(file);
+}
+
+TEST(Tri_RejectsMalformedUvMorphSections) {
+    const auto zeroMultiplierFile = Temp("ubeconv_bad_tri_uv_zero_multiplier.tri");
+    const auto duplicateIndexFile = Temp("ubeconv_bad_tri_uv_duplicate_index.tri");
+    const auto truncatedFile = Temp("ubeconv_bad_tri_uv_truncated.tri");
+    WriteRawTriWithUv(zeroMultiplierFile, 0.0f, {0});
+    WriteRawTriWithUv(duplicateIndexFile, 1.0f, {0, 0});
+    WriteRawTriWithUv(truncatedFile, 1.0f, {0});
+    std::filesystem::resize_file(truncatedFile, std::filesystem::file_size(truncatedFile) - 1);
+
+    for (const auto& file : {zeroMultiplierFile, duplicateIndexFile, truncatedFile}) {
+        bool threw = false;
+        try {
+            (void)ReadTri(file);
+        } catch (const std::runtime_error&) {
+            threw = true;
+        }
+        CHECK(threw);
+        std::filesystem::remove(file);
+    }
+}
+
 TEST(Tri_RejectsInvalidMorphMultipliers) {
     const auto zeroFile = Temp("ubeconv_bad_tri_zero_multiplier.tri");
     const auto negativeFile = Temp("ubeconv_bad_tri_negative_multiplier.tri");
@@ -406,14 +476,19 @@ TEST(MergeTriShapes_ReplacesOverlappingMorphsAndPreservesOthers) {
         }),
         MakeShape("BaseShape", {MakeMorph("Breasts", {{0, Vector3(9, 0, 0)}})}),
     };
-    const std::vector<TriShape> overlay{
+    std::vector<TriShape> overlay{
         MakeShape("Armor", {
             MakeMorph("Breasts", {{0, Vector3(0, 2, 0)}}),
             MakeMorph("Boobs Squeeze", {{2, Vector3(0, 0, 3)}}),
         }),
         MakeShape("BaseShape", {MakeMorph("Breasts", {{0, Vector3(0, 0, 4)}})}),
     };
-    const auto merged = MergeTriShapes(base, overlay, {"BaseShape"});
+    auto mutableBase = base;
+    mutableBase[0].uvMorphs.push_back(MakeMorph("UVBase", {{0, Vector3(0.1f, 0, 0)}}));
+    mutableBase[1].uvMorphs.push_back(MakeMorph("OldUV", {{0, Vector3(0.2f, 0, 0)}}));
+    overlay[0].uvMorphs.push_back(MakeMorph("UVOverlay", {{1, Vector3(0, 0.3f, 0)}}));
+    overlay[1].uvMorphs.push_back(MakeMorph("NewUV", {{1, Vector3(0, 0.4f, 0)}}));
+    const auto merged = MergeTriShapes(mutableBase, overlay, {"BaseShape"});
     CHECK(merged.size() == 2);
     CHECK(merged[0].morphs.size() == 3);
     CHECK_NEAR(merged[0].morphs[0].diff.at(0).y, 2.0f, 1e-6f);
@@ -421,6 +496,11 @@ TEST(MergeTriShapes_ReplacesOverlappingMorphsAndPreservesOthers) {
     CHECK_NEAR(merged[0].morphs[2].diff.at(2).z, 3.0f, 1e-6f);
     CHECK(merged[1].morphs.size() == 1);
     CHECK_NEAR(merged[1].morphs[0].diff.at(0).z, 4.0f, 1e-6f);
+    CHECK(merged[0].uvMorphs.size() == 2);
+    CHECK(merged[0].uvMorphs[0].name == "UVBase");
+    CHECK(merged[0].uvMorphs[1].name == "UVOverlay");
+    CHECK(merged[1].uvMorphs.size() == 1);
+    CHECK(merged[1].uvMorphs[0].name == "NewUV");
 }
 
 TEST(MergeTriShapes_AppendsNewShapesAndRejectsDuplicateBaseShapes) {
@@ -450,8 +530,12 @@ TEST(RemapTriShapeVertices_FiltersAndCompactsBodyMorphIndices) {
         }),
         MakeShape("Armor", {MakeMorph("Breasts", {{0, Vector3(9, 0, 0)}})}),
     };
+    auto shapesWithUv = shapes;
+    shapesWithUv[0].uvMorphs.push_back(MakeMorph("UVMap", {
+        {0, Vector3(0.1f, 0, 0)}, {2, Vector3(0, 0.2f, 0)}, {4, Vector3(0.3f, 0, 0)},
+    }));
     const std::vector<std::int32_t> keep{0, -1, 1, 2, -1};
-    const auto remapped = RemapTriShapeVertices(shapes, "BaseShape", keep);
+    const auto remapped = RemapTriShapeVertices(shapesWithUv, "BaseShape", keep);
     CHECK(remapped.size() == 2);
     CHECK(remapped[0].morphs[0].diff.size() == 3);
     CHECK_NEAR(remapped[0].morphs[0].diff.at(0).x, 1.0f, 1e-6f);
@@ -459,6 +543,9 @@ TEST(RemapTriShapeVertices_FiltersAndCompactsBodyMorphIndices) {
     CHECK_NEAR(remapped[0].morphs[0].diff.at(2).z, 1.0f, 1e-6f);
     CHECK(remapped[0].morphs[1].diff.size() == 1);
     CHECK_NEAR(remapped[0].morphs[1].diff.at(2).z, 2.0f, 1e-6f);
+    CHECK(remapped[0].uvMorphs.size() == 1);
+    CHECK(remapped[0].uvMorphs[0].diff.size() == 2);
+    CHECK_NEAR(remapped[0].uvMorphs[0].diff.at(1).y, 0.2f, 1e-6f);
     CHECK_NEAR(remapped[1].morphs[0].diff.at(0).x, 9.0f, 1e-6f);
 }
 

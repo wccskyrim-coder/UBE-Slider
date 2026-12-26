@@ -72,7 +72,8 @@ struct TriMorph {
 };
 struct TriShape {
     std::string name;
-    std::vector<TriMorph> morphs;
+    std::vector<TriMorph> morphs;    // position offsets
+    std::vector<TriMorph> uvMorphs;  // texture-coordinate offsets; x/y are used, z must be zero
 };
 void WriteTri(const std::filesystem::path& file, const std::vector<TriShape>& shapes);
 std::vector<TriShape> ReadTri(const std::filesystem::path& file);
