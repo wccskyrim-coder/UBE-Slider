@@ -26,6 +26,32 @@ namespace {
         return shape;
     }
 
+    void WriteRawOsd(const std::filesystem::path& file,
+                     const std::vector<std::pair<std::string,
+                         std::vector<std::pair<std::uint16_t, Vector3>>>>& entries) {
+        std::ofstream out(file, std::ios::binary);
+        const auto put = [&](auto value) {
+            out.write(reinterpret_cast<const char*>(&value), sizeof(value));
+        };
+        const auto putName = [&](const std::string& name) {
+            put(static_cast<std::uint8_t>(name.size()));
+            out.write(name.data(), static_cast<std::streamsize>(name.size()));
+        };
+        put(std::uint32_t(0x4F534400));
+        put(std::uint32_t(1));
+        put(static_cast<std::uint32_t>(entries.size()));
+        for (const auto& [name, diffs] : entries) {
+            putName(name);
+            put(static_cast<std::uint16_t>(diffs.size()));
+            for (const auto& [index, delta] : diffs) {
+                put(index);
+                put(delta.x);
+                put(delta.y);
+                put(delta.z);
+            }
+        }
+    }
+
     void WriteRawTri(const std::filesystem::path& file, float multiplier,
                      std::initializer_list<std::uint16_t> indices, std::uint16_t uvMorphCount = 0,
                      bool extraTrailingByte = false) {
@@ -91,6 +117,62 @@ TEST(Osd_RoundTrip) {
     CHECK(back.at("BaseShapeSkinny").size() == 2);
     CHECK_NEAR(back.at("BaseShapeSkinny").at(65535).z, 0.25f, 1e-6f);
     CHECK(back.at("BaseShapeEmpty").empty());
+}
+
+TEST(Osd_RejectsDuplicateEntriesIndicesAndEmptyNames) {
+    const auto duplicateEntryFile = Temp("ubeconv_bad_osd_duplicate_entry.osd");
+    const auto duplicateIndexFile = Temp("ubeconv_bad_osd_duplicate_index.osd");
+    const auto emptyNameFile = Temp("ubeconv_bad_osd_empty_name.osd");
+
+    WriteRawOsd(duplicateEntryFile, {
+        {"BaseShapeBreasts", {{0, Vector3(1, 0, 0)}}},
+        {"BaseShapeBreasts", {}},
+    });
+    WriteRawOsd(duplicateIndexFile, {
+        {"BaseShapeBreasts", {{0, Vector3(1, 0, 0)}, {0, Vector3(0, 1, 0)}}},
+    });
+    WriteRawOsd(emptyNameFile, {{"", {}}});
+
+    for (const auto& file : {duplicateEntryFile, duplicateIndexFile, emptyNameFile}) {
+        bool threw = false;
+        try {
+            (void)ReadOsd(file);
+        } catch (const std::runtime_error&) {
+            threw = true;
+        }
+        CHECK(threw);
+        std::filesystem::remove(file);
+    }
+}
+
+TEST(Osd_RejectsNonFiniteDeltasAndWriterPreservesDestination) {
+    const auto nanFile = Temp("ubeconv_bad_osd_nan.osd");
+    const auto writeFile = Temp("ubeconv_write_osd_infinite.osd");
+    WriteRawOsd(nanFile, {
+        {"BaseShapeBreasts", {{0, Vector3(std::numeric_limits<float>::quiet_NaN(), 0, 0)}}},
+    });
+
+    bool readThrew = false;
+    try {
+        (void)ReadOsd(nanFile);
+    } catch (const std::runtime_error&) {
+        readThrew = true;
+    }
+    CHECK(readThrew);
+
+    std::filesystem::remove(writeFile);
+    std::map<std::string, SparseDiff> invalid{
+        {"BaseShapeBreasts", {{0, Vector3(0, std::numeric_limits<float>::infinity(), 0)}}},
+    };
+    bool writeThrew = false;
+    try {
+        WriteOsd(writeFile, invalid);
+    } catch (const std::runtime_error&) {
+        writeThrew = true;
+    }
+    CHECK(writeThrew);
+    CHECK(!std::filesystem::exists(writeFile));
+    std::filesystem::remove(nanFile);
 }
 
 TEST(Osd_RejectsWrongMagic) {

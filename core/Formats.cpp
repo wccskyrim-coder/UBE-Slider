@@ -69,23 +69,45 @@ std::map<std::string, SparseDiff> ReadOsd(const std::filesystem::path& file) {
     const auto count = Read<std::uint32_t>(in);
     std::map<std::string, SparseDiff> result;
     for (std::uint32_t i = 0; i < count; ++i) {
-        auto& diff = result[ReadName8(in)];
+        auto name = ReadName8(in);
+        if (name.empty()) throw std::runtime_error("OSD contains an empty entry name: " + PathText(file));
+        auto [entry, inserted] = result.emplace(std::move(name), SparseDiff{});
+        if (!inserted) throw std::runtime_error("duplicate OSD entry name: " + entry->first);
         const auto n = Read<std::uint16_t>(in);
         for (std::uint16_t j = 0; j < n; ++j) {
             const auto index = Read<std::uint16_t>(in);
             const auto x = Read<float>(in), y = Read<float>(in), z = Read<float>(in);
-            diff[index] = Vector3(x, y, z);
+            const Vector3 delta(x, y, z);
+            if (!std::isfinite(delta.x) || !std::isfinite(delta.y) || !std::isfinite(delta.z))
+                throw std::runtime_error("OSD contains a non-finite delta: " + entry->first);
+            if (!entry->second.emplace(index, delta).second)
+                throw std::runtime_error("duplicate OSD vertex index in entry: " + entry->first);
         }
     }
     return result;
 }
 
 void WriteOsd(const std::filesystem::path& file, const std::map<std::string, SparseDiff>& data) {
+    if (data.size() > std::numeric_limits<std::uint32_t>::max())
+        throw std::runtime_error("OSD entry count exceeds 4294967295");
+
+    // Validate all records before opening the destination, preserving any existing file on bad input.
+    for (const auto& [name, diff] : data) {
+        if (name.empty()) throw std::runtime_error("cannot write OSD with an empty entry name");
+        if (name.size() > 255) throw std::runtime_error("OSD entry name longer than 255 bytes: " + name);
+        Checked16(diff.size(), "OSD diff count");
+        for (const auto& [index, delta] : diff) {
+            Checked16(index, "OSD vertex index");
+            if (!std::isfinite(delta.x) || !std::isfinite(delta.y) || !std::isfinite(delta.z))
+                throw std::runtime_error("cannot write non-finite OSD delta: " + name);
+        }
+    }
+
     std::ofstream out(file, std::ios::binary);
     if (!out) throw std::runtime_error("cannot write " + PathText(file));
     Write(out, kOsdMagic);
     Write(out, kOsdVersion);
-    Write<std::uint32_t>(out, static_cast<std::uint32_t>(data.size()));
+    Write(out, static_cast<std::uint32_t>(data.size()));
     for (const auto& [name, diff] : data) {
         WriteName8(out, name);
         Write(out, Checked16(diff.size(), "OSD diff count"));
