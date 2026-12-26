@@ -234,7 +234,7 @@ struct SoftbodyConvertOptions {
     std::size_t k = 8;
     float maxMorphDistance = 8.0f;        // do not project body morphs onto meshes far from the reference surface
     std::vector<std::string> sourceBodyBones;  // UBE body bones whose weights are replaced by GT Softbody weights
-    std::vector<std::int32_t> bodyKeepMap;  // GT target index -> compact output index; empty derives from surviving BaseShape
+    std::vector<std::int32_t> bodyKeepMap;  // optional GT target map; if supplied, must equal canonical derivation from surviving BaseShape
     std::vector<std::string> rigidArmorShapes;  // exact rigid-cover result from Stage 1, when available
     bool rigidArmorDetectionComplete = false;   // false for already-UBE meshes; Stage 2 then detects rigid plates
 };
