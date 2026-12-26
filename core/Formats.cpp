@@ -9,6 +9,7 @@
 #include <cstring>
 #include <fstream>
 #include <stdexcept>
+#include <set>
 
 namespace ubeconv {
 
@@ -210,11 +211,21 @@ std::vector<TriShape> ReadTri(const std::filesystem::path& file) {
     in.read(magic, 4);
     if (!in || std::string(magic, 4) != "PIRT") throw std::runtime_error("not a TRI file: " + PathText(file));
     std::vector<TriShape> shapes(Read<std::uint16_t>(in));
+    std::set<std::string> seenShapes;
     for (auto& shape : shapes) {
         shape.name = ReadName8(in);
+        if (shape.name.empty())
+            throw std::runtime_error("TRI contains an empty Shape name: " + PathText(file));
+        if (!seenShapes.insert(shape.name).second)
+            throw std::runtime_error("duplicate Shape in TRI: " + shape.name);
         shape.morphs.resize(Read<std::uint16_t>(in));
+        std::set<std::string> seenMorphs;
         for (auto& morph : shape.morphs) {
             morph.name = ReadName8(in);
+            if (morph.name.empty())
+                throw std::runtime_error("TRI contains an empty morph name in Shape: " + shape.name);
+            if (!seenMorphs.insert(morph.name).second)
+                throw std::runtime_error("duplicate morph in TRI Shape '" + shape.name + "': " + morph.name);
             const auto mult = Read<float>(in);
             if (!std::isfinite(mult) || mult <= 0.0f)
                 throw std::runtime_error("invalid TRI morph multiplier: " + morph.name);
@@ -230,6 +241,14 @@ std::vector<TriShape> ReadTri(const std::filesystem::path& file) {
             }
         }
     }
+
+    // This reader/writer currently supports vertex morphs only. Do not silently discard UV morph data.
+    const auto uvMorphCount = Read<std::uint16_t>(in);
+    if (uvMorphCount != 0)
+        throw std::runtime_error("TRI contains unsupported UV morph records (" +
+                                 std::to_string(uvMorphCount) + "): " + PathText(file));
+    if (in.peek() != std::char_traits<char>::eof())
+        throw std::runtime_error("unexpected trailing data in TRI file: " + PathText(file));
     return shapes;
 }
 

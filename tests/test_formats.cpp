@@ -25,10 +25,10 @@ namespace {
         shape.morphs.assign(morphs.begin(), morphs.end());
         return shape;
     }
-}
 
     void WriteRawTri(const std::filesystem::path& file, float multiplier,
-                     std::initializer_list<std::uint16_t> indices) {
+                     std::initializer_list<std::uint16_t> indices, std::uint16_t uvMorphCount = 0,
+                     bool extraTrailingByte = false) {
         std::ofstream out(file, std::ios::binary);
         out.write("PIRT", 4);
         const auto put = [&](auto value) {
@@ -50,9 +50,10 @@ namespace {
             put(std::int16_t(0));
             put(std::int16_t(0));
         }
-        put(std::uint16_t(0));
+        put(uvMorphCount);
+        if (extraTrailingByte) put(std::uint8_t(0xAA));
     }
-
+}
 
 TEST(Osd_RoundTrip) {
     std::map<std::string, SparseDiff> data;
@@ -181,6 +182,52 @@ TEST(Tri_RejectsNonFiniteDecodedDeltasAndDuplicateVertexIndices) {
     CHECK(duplicateThrew);
     std::filesystem::remove(overflowFile);
     std::filesystem::remove(duplicateFile);
+}
+
+TEST(Tri_RejectsDuplicateAndEmptyShapeOrMorphNames) {
+    const auto duplicateShapeFile = Temp("ubeconv_bad_tri_duplicate_shape.tri");
+    const auto duplicateMorphFile = Temp("ubeconv_bad_tri_duplicate_morph.tri");
+    const auto emptyShapeFile = Temp("ubeconv_bad_tri_empty_shape.tri");
+    const auto emptyMorphFile = Temp("ubeconv_bad_tri_empty_morph.tri");
+
+    WriteTri(duplicateShapeFile, {{"Softbody", {}}, {"Softbody", {}}});
+    WriteTri(duplicateMorphFile, {{"Softbody", {{"Breasts", {}}, {"Breasts", {}}}}});
+    WriteTri(emptyShapeFile, {{"", {}}});
+    WriteTri(emptyMorphFile, {{"Softbody", {{ "", {} }}}});
+
+    for (const auto& file : {duplicateShapeFile, duplicateMorphFile, emptyShapeFile, emptyMorphFile}) {
+        bool threw = false;
+        try {
+            (void)ReadTri(file);
+        } catch (const std::runtime_error&) {
+            threw = true;
+        }
+        CHECK(threw);
+        std::filesystem::remove(file);
+    }
+}
+
+TEST(Tri_RejectsUnsupportedUvMorphRecordsAndMalformedTrailer) {
+    const auto uvMorphFile = Temp("ubeconv_bad_tri_uv_morphs.tri");
+    const auto truncatedTrailerFile = Temp("ubeconv_bad_tri_truncated_trailer.tri");
+    const auto extraTrailingFile = Temp("ubeconv_bad_tri_extra_trailing.tri");
+
+    WriteRawTri(uvMorphFile, 1.0f, {0}, 1);
+    WriteRawTri(truncatedTrailerFile, 1.0f, {0});
+    WriteRawTri(extraTrailingFile, 1.0f, {0}, 0, true);
+    std::filesystem::resize_file(truncatedTrailerFile,
+                                 std::filesystem::file_size(truncatedTrailerFile) - 1);
+
+    for (const auto& file : {uvMorphFile, truncatedTrailerFile, extraTrailingFile}) {
+        bool threw = false;
+        try {
+            (void)ReadTri(file);
+        } catch (const std::runtime_error&) {
+            threw = true;
+        }
+        CHECK(threw);
+        std::filesystem::remove(file);
+    }
 }
 
 TEST(MergeTriShapes_ReplacesOverlappingMorphsAndPreservesOthers) {
