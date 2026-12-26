@@ -285,12 +285,13 @@ TEST(Tri_RoundTripsUvMorphSections) {
     CHECK(back[0].morphs.size() == 1);
     CHECK(back[0].uvMorphs.size() == 1);
     CHECK(back[0].uvMorphs[0].name == "UVShift");
-    CHECK_NEAR(back[0].uvMorphs[0].diff.at(1).x, 0.25f, 1e-6f);
-    CHECK_NEAR(back[0].uvMorphs[0].diff.at(1).y, -0.5f, 1e-6f);
+    constexpr float uvQuantizationTolerance = 0.5f / 32767.0f;
+    CHECK_NEAR(back[0].uvMorphs[0].diff.at(1).x, 0.25f, uvQuantizationTolerance);
+    CHECK_NEAR(back[0].uvMorphs[0].diff.at(1).y, -0.5f, uvQuantizationTolerance);
     CHECK(back[0].uvMorphs[0].diff.at(1).z == 0.0f);
     CHECK(back[1].morphs.empty());
     CHECK(back[1].uvMorphs.size() == 1);
-    CHECK_NEAR(back[1].uvMorphs[0].diff.at(0).x, -0.125f, 1e-6f);
+    CHECK_NEAR(back[1].uvMorphs[0].diff.at(0).x, -0.125f, uvQuantizationTolerance);
     std::filesystem::remove(file);
 }
 
