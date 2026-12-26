@@ -217,6 +217,30 @@ pass that directory once with `--root`. With split mod staging, pass every relev
 root; `Resolve` searches them in the order supplied. Put the root containing the intended
 GT Softbody UBE-Necoco files first when resolving the Softbody project paths.
 
+
+## One-command Windows audit
+
+From the repository root, run the helper after building the current branch:
+
+```powershell
+.\Run-GTSoftbodyAssetAudit.ps1 -BuiltBodyDirectory "D:\Skyrim\Data\meshes\!UBE\Body"
+```
+
+Replace the example body directory with the actual directory containing the three
+`femalebody_tangent_0.nif`, `femalebody_tangent_1.nif`, and
+`femalebody_tangent.tri` files. The helper defaults to the three BodySlide roots
+listed in the user's asset audit and can be overridden with
+`-GtBodySlideRoot`, `-ConversionReferenceRoot`, and `-UbeBodySlideRoot`.
+It uses `build\RelWithDebInfo\ubeconv-cli.exe` by default; override this with
+`-BuildDirectory` when the CLI is in another build directory.
+
+The helper checks that every input exists before starting, passes all three built
+outputs to `softbody-audit`, preserves the CLI exit code, and writes a uniquely
+named log under `%TEMP%\UBE-Slider\SoftbodyAudit`. It only reads BodySlide
+assets and built NIF/TRI files; it does not write to the game Data directory or
+modify MO2 files. Do not continue to outfit conversion unless the CLI reports
+exit code 0.
+
 ### Required pass conditions
 
 - The reference template resolves to `Softbody Convert Reference (UBE-Necoco).osp` and the
